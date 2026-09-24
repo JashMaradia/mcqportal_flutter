@@ -1,0 +1,6 @@
+{
+  "name": "LJ University Exam Portal",
+  "description": "A full-stack online exam portal with admin and student roles, timed exams, and integrity monitoring.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

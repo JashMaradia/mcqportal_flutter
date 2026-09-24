@@ -1,0 +1,126 @@
+  app.post('/api/student/attempts/:attemptId/submit', authenticate, requireRole('student'), async (req: any, res) => {
+    if (mongoose.connection.readyState === 1) {
+      let attempt = await Attempt.findById(sId(req.params.attemptId));
+      if (!attempt && req.params.attemptId.length < 24) attempt = await Attempt.findOne({ id: req.params.attemptId });
+      if (!attempt || attempt.student_id !== req.user.id) {
+        return res.status(403).json({ error: 'Invalid attempt' });
+      }
+      if (attempt.status !== 'in_progress') {
+        return res.json({ ...attempt.toObject(), id: attempt._id.toString() });
+      }
+      const exam = await Exam.findById(sId(attempt.exam_id), { negative_marking_value: 1, id: 1, _id: 1, shuffle_options: 1, random_seed: 1 }).lean();
+      if (!exam) return res.status(400).json({ error: 'Exam not found' });
+      
+      if (req.body.answers) {
+         const answers = req.body.answers;
+         const qIds = Object.keys(answers);
+         const questionsList = await Question.find({ _id: { $in: sIds(qIds ) } });
+         
+         const bulkOps = [];
+         for (const q of questionsList) {
+             const selected_option = answers[q._id.toString()];
+             if (selected_option) {
+                const optSeed = getOptionSeed(exam, q._id.toString(), req.user.id, attempt._id.toString());
+                const { mapping } = getShuffledOptions(q, optSeed);
+                const original_option = mapping[selected_option] || selected_option;
+                
+                bulkOps.push({
+                   updateOne: {
+                      filter: { attempt_id: attempt._id.toString(), question_id: q._id.toString() },
+                      update: { $set: { selected_option: original_option } },
+                      upsert: true
+                   }
+                });
+             }
+         }
+         
+         if (bulkOps.length > 0) {
+             await AnswerResponse.bulkWrite(bulkOps);
+         }
+      }
+      
+      const questions = await Question.find({ exam_id: exam._id.toString() });
+      const responses = await AnswerResponse.find({ attempt_id: attempt._id.toString() });
+      
+      let score = 0; let correct = 0; let wrong = 0; let unattempted = 0;
+      for (const q of questions) {
+        const resp = responses.find(r => r.question_id === q._id.toString());
+        if (!resp || !resp.selected_option) {
+          unattempted++;
+        } else if (resp.selected_option === q.correct_option) {
+          correct++;
+          score += q.marks;
+        } else {
+          wrong++;
+          score -= exam.negative_marking_value || 0;
+        }
+      }
+      attempt.status = 'submitted';
+      attempt.submitted_at = new Date().toISOString();
+      attempt.score = score;
+      attempt.correct_count = correct;
+      attempt.wrong_count = wrong;
+      attempt.unattempted_count = unattempted;
+      await attempt.save();
+      return res.json({ ...attempt.toObject(), id: attempt._id.toString() });
+    }
+
+    const attempt = getAttemptIndexed(req.params.attemptId);
+    if (!attempt || attempt.student_id !== req.user.id) {
+      return res.status(403).json({ error: 'Invalid attempt' });
+    }
+    if (attempt.status !== 'in_progress') {
+      return res.json(attempt);
+    }
+    const exam = getExamIndexed(attempt.exam_id);
+    if (!exam) return res.status(400).json({ error: 'Exam not found' });
+    
+    if (req.body.answers) {
+      const answers = req.body.answers;
+      const qIds = Object.keys(answers);
+      for (const qId of qIds) {
+         const selected_option = answers[qId];
+         const q = db.questions.find(x => x.id === qId);
+         if (q && selected_option) {
+            const optSeed = getOptionSeed(exam, q.id, req.user.id, attempt.id);
+            const { mapping } = getShuffledOptions(q, optSeed);
+            const original_option = mapping[selected_option] || selected_option;
+            let response = db.responses.find(r => r.attempt_id === attempt.id && r.question_id === q.id);
+            if (response) {
+               response.selected_option = original_option;
+            } else {
+               const newId = generateId();
+               const doc = { id: newId, attempt_id: attempt.id, question_id: q.id, selected_option: original_option };
+               db.responses.push(doc);
+               dbIndexes.responses.set(`${attempt.id}_${q.id}`, doc);
+            }
+         }
+      }
+    }
+
+    const questions = db.questions.filter(q => q.exam_id === attempt.exam_id);
+    let score = 0; let correct = 0; let wrong = 0; let unattempted = 0;
+    questions.forEach(q => {
+      const resp = getResponseIndexed(attempt.id, q.id);
+      if (!resp || !resp.selected_option) unattempted++;
+      else if (resp.selected_option === q.correct_option) { correct++; score += q.marks; }
+      else { wrong++; score -= exam.negative_marking_value || 0; }
+    });
+    attempt.status = 'submitted'; attempt.submitted_at = new Date().toISOString();
+    attempt.score = score; attempt.correct_count = correct; attempt.wrong_count = wrong; attempt.unattempted_count = unattempted;
+    res.json(attempt);
+  });
+
+
+// --- Live Exam Tracking Routes ---
+  app.post('/api/exam/:examId/enter', express.json(), authenticate, async (req: any, res: any) => {
+    try {
+      const { examId } = req.params;
+      const studentId = req.user._id ? req.user._id.toString() : req.user.id;
+      const department = req.user.department || 'Unknown';
+      const studentName = req.user.name || 'Unknown';
+      const studentNumber = req.user.enrollment_number || 'Unknown';
+      
+      let attempt = null;
+      if (mongoose.connection.readyState === 1) {
+        const { ExamTracking } = await import('./src/db/trackingModel.js');

@@ -1,0 +1,22 @@
+# Node / backend
+backend/node_modules/
+backend/dist/
+backend/build/
+backend/coverage/
+.env
+.env.*
+!.env.example
+
+# Leftover JWT session tokens from ad-hoc dev/test scripts - never commit auth tokens.
+backend/.token
+backend/.token_student
+
+# Flutter build artifacts (mcq_exam_flutter/.gitignore already covers the rest,
+# this is just a safety net if commands ever run from the repo root)
+**/.dart_tool/
+**/build/
+**/.flutter-plugins-dependencies
+
+# IDE
+.idea/
+*.iml

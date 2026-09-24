@@ -1,0 +1,22 @@
+@import "tailwindcss";
+
+/* Strict Anti-Cheat Styles */
+body.exam-in-progress {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -moz-user-select: none !important;
+  -ms-user-select: none !important;
+}
+
+@media print {
+  body.exam-in-progress {
+    display: none !important;
+  }
+}
+
+html, body {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}

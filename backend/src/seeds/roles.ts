@@ -1,0 +1,32 @@
+import { PERMISSIONS } from '../constants/permissions.js';
+
+export const defaultRoles = [
+  {
+    name: 'SuperAdmin',
+    permissions: Object.values(PERMISSIONS),
+  },
+  {
+    name: 'ExamCoordinator',
+    permissions: [
+      PERMISSIONS.EXAM_VIEW, PERMISSIONS.EXAM_CREATE, PERMISSIONS.EXAM_VIEW_DETAILS,
+      PERMISSIONS.EXAM_UPDATE_STATUS, PERMISSIONS.EXAM_ASSIGN_STUDENTS,
+      PERMISSIONS.QUESTION_CREATE, PERMISSIONS.QUESTION_DELETE,
+      PERMISSIONS.STUDENT_VIEW,
+      PERMISSIONS.RESULT_VIEW, PERMISSIONS.RESULT_VIEW_DETAILS,
+    ],
+  },
+  {
+    name: 'Invigilator',
+    permissions: [
+      PERMISSIONS.PROCTORING_VIEW_CONFIG, PERMISSIONS.PROCTORING_VIEW_SESSION,
+      PERMISSIONS.PROCTORING_RESTORE_SESSION,
+      PERMISSIONS.STUDENT_VIEW, PERMISSIONS.STUDENT_VIEW_BLOCKED, PERMISSIONS.STUDENT_BLOCK,
+    ],
+  },
+  {
+    name: 'ResultsViewer',
+    permissions: [
+      PERMISSIONS.RESULT_VIEW, PERMISSIONS.RESULT_VIEW_DETAILS,
+    ],
+  },
+];
