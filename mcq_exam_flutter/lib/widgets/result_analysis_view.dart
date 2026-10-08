@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
+import '../core/widgets/widgets.dart';
 import '../theme/app_theme.dart';
 
-/// Shared "score card + per-question breakdown" view, used by both
-/// PublicResultsPage and the student dashboard's result modal - matches the
-/// duplicated markup in PublicResults.tsx / StudentDashboard.tsx.
+/// Score ring + per-question breakdown, shared by the public results page and
+/// the student's own results (same data as PublicResults.tsx /
+/// StudentDashboard.tsx). It is a scrollable list - use it as a page body.
 class ResultAnalysisView extends StatelessWidget {
   final Map<String, dynamic> attempt;
   final Map<String, dynamic> exam;
@@ -20,164 +21,188 @@ class ResultAnalysisView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final totalMarks = exam['total_marks'] ?? 0;
-
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
-        Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(color: AppColors.indigo600, borderRadius: BorderRadius.circular(20)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Total Score', style: TextStyle(color: AppColors.indigo100, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 4),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Text('${attempt['score'] ?? 0}',
-                      style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w800, color: Colors.white)),
-                  Text(' / $totalMarks',
-                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white70)),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  _statChip('Correct', '${attempt['correct_count'] ?? 0}', AppColors.emerald300),
-                  const SizedBox(width: 12),
-                  _statChip('Wrong', '${attempt['wrong_count'] ?? 0}', AppColors.rose300),
-                  const SizedBox(width: 12),
-                  _statChip('Skipped', '${attempt['unattempted_count'] ?? 0}', AppColors.slate300),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 24),
-        const Text('Questions Analysis',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.slate800)),
-        const Divider(height: 24, color: AppColors.slate200),
-        for (var i = 0; i < questions.length; i++) _questionCard(i),
+        _scoreHero(context),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(child: _statTile(context, 'Correct', attempt['correct_count'], Tone.success, Icons.check_circle_outline)),
+          const SizedBox(width: 10),
+          Expanded(child: _statTile(context, 'Wrong', attempt['wrong_count'], Tone.danger, Icons.cancel_outlined)),
+          const SizedBox(width: 10),
+          Expanded(child: _statTile(context, 'Skipped', attempt['unattempted_count'], Tone.neutral, Icons.remove_circle_outline)),
+        ]),
+        const SizedBox(height: 12),
+        const SectionHeader('Questions Analysis'),
+        for (var i = 0; i < questions.length; i++)
+          Padding(padding: const EdgeInsets.only(bottom: 12), child: _questionCard(context, i)),
       ],
     );
   }
 
-  Widget _statChip(String label, String value, Color valueColor) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
-        child: Column(
-          children: [
-            Text(label, style: const TextStyle(color: AppColors.indigo100, fontSize: 12, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 2),
-            Text(value, style: TextStyle(color: valueColor, fontSize: 20, fontWeight: FontWeight.bold)),
-          ],
-        ),
+  Widget _scoreHero(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final score = (attempt['score'] as num?) ?? 0;
+    final total = (exam['total_marks'] as num?) ?? 0;
+    final pct = total > 0 ? (score / total).clamp(0.0, 1.0).toDouble() : 0.0;
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        gradient: const LinearGradient(colors: [AppColors.indigo600, AppColors.indigo700]),
+      ),
+      child: Row(
+        children: [
+          RingChart(
+            value: pct,
+            size: 96,
+            strokeWidth: 10,
+            color: Colors.white,
+            trackColor: Colors.white.withValues(alpha: 0.2),
+            center: Text(
+              '${(pct * 100).round()}%',
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 18),
+            ),
+          ),
+          const SizedBox(width: 20),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Total Score', style: TextStyle(color: scheme.onPrimary.withValues(alpha: 0.8), fontWeight: FontWeight.w600)),
+                const SizedBox(height: 4),
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: '$score', style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w800)),
+                    TextSpan(text: ' / $total', style: TextStyle(fontSize: 18, color: scheme.onPrimary.withValues(alpha: 0.75))),
+                  ]),
+                  style: TextStyle(color: scheme.onPrimary),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _questionCard(int i) {
+  Widget _statTile(BuildContext context, String label, dynamic value, Tone tone, IconData icon) {
+    final c = tone.colors;
+    return AppCard(
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+      child: Column(
+        children: [
+          Icon(icon, color: c.foreground, size: 20),
+          const SizedBox(height: 4),
+          Text('${value ?? 0}', style: TextStyle(color: c.foreground, fontWeight: FontWeight.w800, fontSize: 20)),
+          Text(label, style: Theme.of(context).textTheme.labelMedium),
+        ],
+      ),
+    );
+  }
+
+  Widget _questionCard(BuildContext context, int i) {
+    final theme = Theme.of(context);
     final q = Map<String, dynamic>.from(questions[i]);
     final qId = (q['_id'] ?? q['id'])?.toString();
-    final resp = responses.map((r) => Map<String, dynamic>.from(r)).cast<Map<String, dynamic>?>().firstWhere(
-          (r) => r?['question_id']?.toString() == qId,
-          orElse: () => null,
-        );
+    Map<String, dynamic>? resp;
+    for (final r in responses) {
+      final m = Map<String, dynamic>.from(r);
+      if (m['question_id']?.toString() == qId) {
+        resp = m;
+        break;
+      }
+    }
     final selected = resp?['selected_option']?.toString();
     final correctOpt = q['correct_option']?.toString();
-    final isCorrect = selected != null && selected == correctOpt;
-    final isWrong = selected != null && selected.isNotEmpty && selected != correctOpt;
     final isSkipped = selected == null || selected.isEmpty;
+    final isCorrect = !isSkipped && selected == correctOpt;
+    final isWrong = !isSkipped && selected != correctOpt;
 
-    Color borderColor = AppColors.slate200;
-    if (isCorrect) borderColor = AppColors.emerald200;
-    if (isWrong) borderColor = AppColors.rose200;
+    final Widget chip;
+    if (isCorrect) {
+      chip = StatusChip('Correct +${q['marks'] ?? 0}', tone: Tone.success, icon: Icons.check_circle);
+    } else if (isWrong) {
+      chip = StatusChip('Wrong -${exam['negative_marking_value'] ?? 0}', tone: Tone.danger, icon: Icons.cancel);
+    } else {
+      chip = const StatusChip('Skipped', icon: Icons.remove_circle_outline);
+    }
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: borderColor, width: 2),
-      ),
+    return AppCard(
+      borderColor: isCorrect ? AppColors.emerald200 : (isWrong ? AppColors.rose200 : null),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Q${i + 1}.', style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.slate500)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text('${q['question_text'] ?? ''}',
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.slate900)),
-              ),
+              Text('Q${i + 1}', style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              const Spacer(),
+              chip,
             ],
           ),
-          const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerRight,
-            child: _statusBadge(isCorrect, isWrong, isSkipped, q['marks'], exam['negative_marking_value'] ?? 0),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: ['A', 'B', 'C', 'D'].where((opt) => q['option_${opt.toLowerCase()}'] != null).map((opt) {
-              final isSelected = selected == opt;
-              final isActualCorrect = correctOpt == opt;
-              Color bg = AppColors.slate50;
-              Color border = AppColors.slate200;
-              if (isActualCorrect) {
-                bg = AppColors.emerald100;
-                border = AppColors.emerald500;
-              } else if (isSelected && isWrong) {
-                bg = AppColors.rose100;
-                border = AppColors.rose500;
-              }
-              return Container(
-                width: 260,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8), border: Border.all(color: border)),
-                child: Row(
-                  children: [
-                    Text('$opt  ', style: const TextStyle(fontWeight: FontWeight.bold)),
-                    Expanded(child: Text('${q['option_${opt.toLowerCase()}']}')),
-                    if (isActualCorrect) const Icon(Icons.check_circle, color: AppColors.emerald600, size: 18),
-                    if (isSelected && !isActualCorrect) const Icon(Icons.cancel, color: AppColors.rose500, size: 18),
-                  ],
-                ),
-              );
-            }).toList(),
-          ),
+          const SizedBox(height: 8),
+          Text('${q['question_text'] ?? ''}', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700, height: 1.4)),
+          const SizedBox(height: 12),
+          for (final opt in const ['A', 'B', 'C', 'D'])
+            if (q['option_${opt.toLowerCase()}'] != null) _option(context, opt, '${q['option_${opt.toLowerCase()}']}', selected, correctOpt),
         ],
       ),
     );
   }
 
-  Widget _statusBadge(bool isCorrect, bool isWrong, bool isSkipped, dynamic marks, dynamic negativeMarking) {
-    if (isCorrect) return _badge('Correct (+$marks)', AppColors.emerald100, AppColors.emerald700, Icons.check_circle);
-    if (isWrong) return _badge('Wrong (-$negativeMarking)', AppColors.rose100, AppColors.rose700, Icons.cancel);
-    return _badge('Skipped', AppColors.slate100, AppColors.slate500, Icons.remove_circle_outline);
-  }
+  Widget _option(BuildContext context, String opt, String text, String? selected, String? correct) {
+    final scheme = Theme.of(context).colorScheme;
+    final isCorrect = correct == opt;
+    final isPickedWrong = selected == opt && !isCorrect;
+    final Color bg = isCorrect ? AppColors.emerald50 : (isPickedWrong ? AppColors.rose50 : scheme.surfaceContainerLow);
+    final Color border = isCorrect ? AppColors.emerald500 : (isPickedWrong ? AppColors.rose500 : scheme.outlineVariant);
 
-  Widget _badge(String text, Color bg, Color fg, IconData icon) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(AppRadius.field), border: Border.all(color: border)),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 14, color: fg),
-          const SizedBox(width: 4),
-          Text(text, style: TextStyle(color: fg, fontWeight: FontWeight.bold, fontSize: 12)),
+          Text(opt, style: TextStyle(fontWeight: FontWeight.w800, color: scheme.onSurfaceVariant)),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text)),
+          if (isCorrect) const Icon(Icons.check_circle, color: AppColors.emerald600, size: 20),
+          if (isPickedWrong) const Icon(Icons.cancel, color: AppColors.rose500, size: 20),
         ],
+      ),
+    );
+  }
+}
+
+/// Full-screen wrapper around [ResultAnalysisView] for a result payload
+/// from `/api/public/results/:attemptId`.
+class ResultDetailPage extends StatelessWidget {
+  final Map<String, dynamic> data;
+  const ResultDetailPage({super.key, required this.data});
+
+  @override
+  Widget build(BuildContext context) {
+    final exam = Map<String, dynamic>.from(data['exam'] ?? {});
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(exam['title']?.toString() ?? 'Result', maxLines: 1, overflow: TextOverflow.ellipsis),
+            if ((exam['subject']?.toString() ?? '').isNotEmpty)
+              Text(exam['subject'].toString(), style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+      ),
+      body: SafeArea(
+        child: ResultAnalysisView(
+          attempt: Map<String, dynamic>.from(data['attempt'] ?? {}),
+          exam: exam,
+          questions: (data['questions'] as List?) ?? const [],
+          responses: (data['responses'] as List?) ?? const [],
+        ),
       ),
     );
   }

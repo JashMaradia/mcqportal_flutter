@@ -20,3 +20,7 @@ backend/.token_student
 # IDE
 .idea/
 *.iml
+
+# Android Studio / local machine files
+**/local.properties
+mcq_exam_flutter/gradle/

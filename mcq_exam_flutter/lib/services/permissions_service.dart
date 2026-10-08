@@ -32,7 +32,6 @@ class PermissionsService extends ChangeNotifier {
   }
 
   void _connectSocket() {
-    if (!AppConfig.isConfigured) return;
     _socket?.dispose();
     AuthService.instance.getToken().then((token) {
       _socket = io.io(

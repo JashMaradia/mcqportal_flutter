@@ -23,7 +23,7 @@ class AdminService {
 
   Future<void> setExamStatus(String examId, String status, {String? endTime}) => _api.put(
         '/api/admin/exams/$examId/status',
-        body: {'status': status, if (endTime != null) 'end_time': endTime},
+        body: {'status': status, 'end_time': ?endTime},
       );
 
   Future<void> togglePublishResults(String examId, bool published) =>
@@ -90,7 +90,7 @@ class AdminService {
 
   Future<Map<String, dynamic>> toggleDepartment(String id, bool targetState, {String? divisionName}) => _api.patch(
         '/api/admin/departments/$id/toggle',
-        body: {'targetState': targetState, if (divisionName != null) 'divisionName': divisionName},
+        body: {'targetState': targetState, 'divisionName': ?divisionName},
       );
 
   Future<Map<String, dynamic>> saveDepartmentSchedule(String id, Map<String, dynamic> body) =>

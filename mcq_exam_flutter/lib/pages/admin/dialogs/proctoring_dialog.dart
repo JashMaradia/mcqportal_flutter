@@ -1,23 +1,27 @@
 import 'package:flutter/material.dart';
+import '../../../core/widgets/widgets.dart';
 import '../../../services/admin_service.dart';
 import '../../../theme/app_theme.dart';
 
 /// Port of the "Proctoring Configuration" modal in AdminDashboard.tsx.
 class ProctoringDialog extends StatefulWidget {
   final String examId;
+  final String? examTitle;
   final List<Map<String, dynamic>> students;
-  const ProctoringDialog({super.key, required this.examId, required this.students});
+  const ProctoringDialog({super.key, required this.examId, required this.students, this.examTitle});
 
   @override
   State<ProctoringDialog> createState() => _ProctoringDialogState();
 }
 
 class _ProctoringDialogState extends State<ProctoringDialog> {
-  List<String> _enrollments = [];
-  int _snapshotIntervalSec = 60;
-  int _obstructionThresholdSec = 2;
+  final List<String> _enrollments = [];
   final _enrollmentCtrl = TextEditingController();
+  final _snapshotCtrl = TextEditingController(text: '60');
+  final _obstructionCtrl = TextEditingController(text: '2');
   bool _loading = true;
+  bool _saving = false;
+  String? _error;
 
   @override
   void initState() {
@@ -28,9 +32,9 @@ class _ProctoringDialogState extends State<ProctoringDialog> {
   Future<void> _load() async {
     try {
       final config = await AdminService.instance.fetchProctoringConfig(widget.examId);
-      _enrollments = ((config['enrollmentNumbers'] as List?) ?? []).map((e) => e.toString()).toList();
-      _snapshotIntervalSec = (config['snapshotIntervalSec'] as num?)?.toInt() ?? 60;
-      _obstructionThresholdSec = (config['obstructionThresholdSec'] as num?)?.toInt() ?? 2;
+      _enrollments.addAll(((config['enrollmentNumbers'] as List?) ?? []).map((e) => e.toString()));
+      _snapshotCtrl.text = '${(config['snapshotIntervalSec'] as num?)?.toInt() ?? 60}';
+      _obstructionCtrl.text = '${(config['obstructionThresholdSec'] as num?)?.toInt() ?? 2}';
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
@@ -55,127 +59,158 @@ class _ProctoringDialogState extends State<ProctoringDialog> {
   }
 
   Future<void> _save() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     try {
       await AdminService.instance.saveProctoringConfig({
         'examId': widget.examId,
         'enrollmentNumbers': _enrollments,
-        'snapshotIntervalSec': _snapshotIntervalSec,
-        'obstructionThresholdSec': _obstructionThresholdSec,
+        'snapshotIntervalSec': int.tryParse(_snapshotCtrl.text.trim()) ?? 60,
+        'obstructionThresholdSec': int.tryParse(_obstructionCtrl.text.trim()) ?? 2,
       });
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Proctoring configuration saved')));
+      Navigator.of(context).pop();
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to save configuration')));
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = 'Failed to save configuration';
+        });
+      }
     }
   }
 
   @override
   void dispose() {
     _enrollmentCtrl.dispose();
+    _snapshotCtrl.dispose();
+    _obstructionCtrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 640),
+        constraints: const BoxConstraints(maxWidth: 520),
         child: _loading
-            ? const Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator())
+            ? const Padding(padding: EdgeInsets.all(48), child: Center(child: CircularProgressIndicator()))
             : Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Row(children: [
-                      Icon(Icons.camera_alt, color: AppColors.indigo600),
-                      SizedBox(width: 8),
-                      Text('Proctoring Configuration', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-                    ]),
-                  ),
-                  const Divider(height: 1),
-                  Expanded(
-                    child: ListView(
-                      padding: const EdgeInsets.all(16),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 22, 12, 4),
+                    child: Row(
                       children: [
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: _enrollments.isEmpty ? AppColors.amber100 : AppColors.indigo50,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            _enrollments.isEmpty
-                                ? 'No students selected — proctoring is disabled for everyone on this exam until you add enrollment numbers below.'
-                                : 'Targeted proctoring active for ${_enrollments.length} student(s). Everyone else takes this exam unproctored.',
-                            style: const TextStyle(fontSize: 12.5),
+                        Icon(Icons.videocam_outlined, color: theme.colorScheme.primary),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Proctoring', style: theme.textTheme.titleLarge),
+                              if (widget.examTitle != null)
+                                Text(widget.examTitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
+                            ],
                           ),
                         ),
+                        IconButton(tooltip: 'Close', icon: const Icon(Icons.close), onPressed: () => Navigator.of(context).pop()),
+                      ],
+                    ),
+                  ),
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+                      children: [
+                        WarningBanner(
+                          tone: _enrollments.isEmpty ? Tone.warning : Tone.primary,
+                          icon: _enrollments.isEmpty ? Icons.videocam_off_outlined : Icons.gps_fixed,
+                          message: _enrollments.isEmpty
+                              ? 'No students selected — camera proctoring is off for everyone on this exam.'
+                              : 'Targeted proctoring for ${_enrollments.length} student(s). Everyone else takes the exam without a camera.',
+                        ),
                         const SizedBox(height: 16),
-                        Row(children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _enrollmentCtrl,
-                              decoration: const InputDecoration(hintText: 'e.g. STU001, STU002 or paste list...'),
-                              onSubmitted: _addTokens,
+                        TextField(
+                          controller: _enrollmentCtrl,
+                          textCapitalization: TextCapitalization.characters,
+                          onSubmitted: _addTokens,
+                          decoration: InputDecoration(
+                            labelText: 'Add enrollment numbers',
+                            hintText: 'STU001, STU002 or paste a list',
+                            prefixIcon: const Icon(Icons.badge_outlined),
+                            suffixIcon: IconButton(
+                              tooltip: 'Add',
+                              icon: const Icon(Icons.add_circle_outline),
+                              onPressed: () => _addTokens(_enrollmentCtrl.text),
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          ElevatedButton(onPressed: () => _addTokens(_enrollmentCtrl.text), child: const Text('Add')),
-                        ]),
+                        ),
                         const SizedBox(height: 10),
                         Wrap(spacing: 8, runSpacing: 8, children: [
                           if (widget.students.isNotEmpty)
-                            ActionChip(label: Text('+ Add All Students (${widget.students.length})'), onPressed: _addAllStudents),
+                            ActionChip(
+                              avatar: const Icon(Icons.group_add_outlined, size: 18),
+                              label: Text('Add all students (${widget.students.length})'),
+                              onPressed: _addAllStudents,
+                            ),
                           if (_enrollments.isNotEmpty)
-                            ActionChip(label: const Text('Clear List'), onPressed: () => setState(() => _enrollments.clear())),
+                            ActionChip(
+                              avatar: const Icon(Icons.clear_all, size: 18),
+                              label: const Text('Clear list'),
+                              onPressed: () => setState(_enrollments.clear),
+                            ),
                         ]),
                         const SizedBox(height: 10),
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          constraints: const BoxConstraints(minHeight: 60),
-                          decoration: BoxDecoration(color: AppColors.slate50, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppColors.slate200)),
-                          child: Wrap(
+                        if (_enrollments.isNotEmpty)
+                          Wrap(
                             spacing: 8,
                             runSpacing: 8,
-                            children: _enrollments.map((enr) {
-                              return Chip(
-                                label: Text(enr, style: const TextStyle(fontSize: 12)),
-                                onDeleted: () => setState(() => _enrollments.remove(enr)),
-                              );
-                            }).toList(),
+                            children: [
+                              for (final enr in _enrollments)
+                                InputChip(label: Text(enr), onDeleted: () => setState(() => _enrollments.remove(enr))),
+                            ],
                           ),
-                        ),
-                        const SizedBox(height: 20),
-                        Row(children: [
+                        const SizedBox(height: 16),
+                        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Expanded(
-                            child: TextFormField(
-                              initialValue: '$_snapshotIntervalSec',
+                            child: TextField(
+                              controller: _snapshotCtrl,
                               keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'Snapshot Interval (sec)'),
-                              onChanged: (v) => _snapshotIntervalSec = int.tryParse(v) ?? _snapshotIntervalSec,
+                              decoration: const InputDecoration(labelText: 'Snapshot every', suffixText: 'sec'),
                             ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
-                            child: TextFormField(
-                              initialValue: '$_obstructionThresholdSec',
+                            child: TextField(
+                              controller: _obstructionCtrl,
                               keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'Obstruction Delay (sec)'),
-                              onChanged: (v) => _obstructionThresholdSec = int.tryParse(v) ?? _obstructionThresholdSec,
+                              decoration: const InputDecoration(labelText: 'Freeze after', suffixText: 'sec'),
                             ),
                           ),
                         ]),
+                        if (_error != null) ...[
+                          const SizedBox(height: 12),
+                          WarningBanner(message: _error!, icon: Icons.error_outline),
+                        ],
                       ],
                     ),
                   ),
-                  const Divider(height: 1),
                   Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Row(children: [
-                      Expanded(child: TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel'))),
-                      const SizedBox(width: 8),
-                      Expanded(child: ElevatedButton(onPressed: _save, child: const Text('Save Configuration'))),
-                    ]),
+                    padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
+                    child: FilledButton(
+                      onPressed: _saving ? null : _save,
+                      child: _saving
+                          ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+                          : const Text('Save Configuration'),
+                    ),
                   ),
                 ],
               ),

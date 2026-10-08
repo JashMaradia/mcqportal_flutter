@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 import '../../../constants/permissions.dart';
+import '../../../core/widgets/widgets.dart';
 import '../../../services/admin_service.dart';
 import '../../../services/permissions_service.dart';
 import '../../../theme/app_theme.dart';
+import '../admin_lookup.dart';
 import '../dialogs/create_exam_dialog.dart';
 import '../dialogs/proctoring_dialog.dart';
 import '../exam_builder_page.dart';
 
-/// Direct port of the 'exams' tab in AdminDashboard.tsx.
+/// Port of the 'exams' tab in AdminDashboard.tsx. Exam delete keeps a
+/// confirmation (it cascades to questions and attempts) instead of
+/// swipe-to-undo.
 class ExamsTab extends StatelessWidget {
   final List<Map<String, dynamic>> exams;
   final List<Map<String, dynamic>> students;
@@ -15,41 +19,24 @@ class ExamsTab extends StatelessWidget {
 
   const ExamsTab({super.key, required this.exams, required this.students, required this.onChanged});
 
-  bool get _canCreate => PermissionsService.instance.has(Permissions.examCreate);
-
-  void _showSnack(BuildContext context, String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  void _snack(BuildContext context, String msg) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
   Future<void> _createExam(BuildContext context) async {
-    final result = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => const CreateExamDialog());
-    if (result == null) return;
-    try {
-      await AdminService.instance.createExam(result);
-      await onChanged();
-      if (context.mounted) _showSnack(context, 'Exam created successfully');
-    } catch (_) {
-      if (context.mounted) _showSnack(context, 'Failed to create exam');
-    }
+    final created = await showDialog<bool>(context: context, builder: (_) => const CreateExamDialog());
+    if (created != true) return;
+    await onChanged();
+    if (context.mounted) _snack(context, 'Exam created successfully');
   }
 
-  Future<void> _startExam(BuildContext context, String id, {bool isRestart = false}) async {
+  Future<void> _setStatus(BuildContext context, String id, String status, String okMsg, String failMsg) async {
     try {
-      await AdminService.instance.setExamStatus(id, 'active');
+      await AdminService.instance.setExamStatus(id, status);
       await onChanged();
-      if (context.mounted) _showSnack(context, isRestart ? 'Exam restarted' : 'Exam started');
+      if (context.mounted) _snack(context, okMsg);
     } catch (_) {
-      if (context.mounted) _showSnack(context, isRestart ? 'Failed to restart exam' : 'Failed to start exam');
-    }
-  }
-
-  Future<void> _endExam(BuildContext context, String id) async {
-    try {
-      await AdminService.instance.setExamStatus(id, 'completed');
-      await onChanged();
-      if (context.mounted) _showSnack(context, 'Exam ended');
-    } catch (_) {
-      if (context.mounted) _showSnack(context, 'Failed to end exam');
+      if (context.mounted) _snack(context, failMsg);
     }
   }
 
@@ -57,43 +44,26 @@ class ExamsTab extends StatelessWidget {
     try {
       await AdminService.instance.togglePublishResults(id, !current);
       await onChanged();
-      if (context.mounted) _showSnack(context, !current ? 'Results published' : 'Results unpublished');
+      if (context.mounted) _snack(context, !current ? 'Results published' : 'Results unpublished');
     } catch (_) {
-      if (context.mounted) _showSnack(context, 'Failed to update results status');
+      if (context.mounted) _snack(context, 'Failed to update results status');
     }
   }
 
-  Future<void> _deleteExam(BuildContext context, String id) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Delete Exam'),
-        content: const Text('Are you sure you want to delete this exam? This action cannot be undone.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.rose600),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+  Future<void> _deleteExam(BuildContext context, Map<String, dynamic> exam) async {
+    final ok = await confirmDestructive(
+      context,
+      title: 'Delete exam?',
+      message: '"${exam['title'] ?? ''}" and all its questions and student attempts will be removed. This cannot be undone.',
     );
-    if (confirmed != true) return;
+    if (!ok || !context.mounted) return;
     try {
-      await AdminService.instance.deleteExam(id);
+      await AdminService.instance.deleteExam(idOf(exam));
       await onChanged();
-      if (context.mounted) _showSnack(context, 'Exam deleted');
+      if (context.mounted) _snack(context, 'Exam deleted');
     } catch (_) {
-      if (context.mounted) _showSnack(context, 'Failed to delete exam');
+      if (context.mounted) _snack(context, 'Failed to delete exam');
     }
-  }
-
-  Future<void> _openProctoring(BuildContext context, String examId) async {
-    await showDialog(
-      context: context,
-      builder: (_) => ProctoringDialog(examId: examId, students: students),
-    );
   }
 
   @override
@@ -101,84 +71,105 @@ class ExamsTab extends StatelessWidget {
     final perms = PermissionsService.instance;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton: _canCreate
+      floatingActionButton: perms.has(Permissions.examCreate)
           ? FloatingActionButton.extended(
               onPressed: () => _createExam(context),
               icon: const Icon(Icons.add),
               label: const Text('Create Exam'),
-              backgroundColor: AppColors.indigo600,
             )
           : null,
-      body: exams.isEmpty
-          ? const Center(child: Text('No exams yet.', style: TextStyle(color: AppColors.slate500)))
-          : ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-              itemCount: exams.length,
-              itemBuilder: (context, i) => _examCard(context, exams[i], perms),
-            ),
+      body: RefreshIndicator(
+        onRefresh: onChanged,
+        child: exams.isEmpty
+            ? ListView(children: const [
+                EmptyState(icon: Icons.quiz_outlined, title: 'No exams yet', hint: 'Create an exam to get started.'),
+              ])
+            : ListView.builder(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                itemCount: exams.length,
+                itemBuilder: (context, i) => _examCard(context, exams[i], perms),
+              ),
+      ),
     );
   }
 
   Widget _examCard(BuildContext context, Map<String, dynamic> exam, PermissionsService perms) {
-    final id = (exam['id'] ?? exam['_id'] ?? '').toString();
+    final theme = Theme.of(context);
+    final id = idOf(exam);
     final status = exam['status']?.toString() ?? 'scheduled';
     final isCompleted = status == 'completed';
     final isActive = status == 'active';
     final published = exam['results_published'] == true;
+    final canStatus = perms.has(Permissions.examUpdateStatus);
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.slate200)),
+    final StatusChip chip = isActive
+        ? const StatusChip('Active', tone: Tone.success, dot: true)
+        : isCompleted
+            ? const StatusChip('Completed')
+            : const StatusChip('Scheduled', tone: Tone.warning);
+
+    return AppCard(
+      margin: const EdgeInsets.only(bottom: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              _statusChip(status),
+              chip,
+              if (isCompleted && published) ...[const SizedBox(width: 6), const StatusChip('Published', tone: Tone.primary)],
               const Spacer(),
-              if (isCompleted && perms.has(Permissions.examUpdateStatus))
-                TextButton(
-                  onPressed: () => _togglePublish(context, id, published),
-                  child: Text(published ? 'Published' : 'Publish'),
-                ),
               if (perms.has(Permissions.proctoringViewConfig))
-                IconButton(icon: const Icon(Icons.camera_alt_outlined, size: 20), onPressed: () => _openProctoring(context, id)),
+                IconButton(
+                  tooltip: 'Proctoring settings',
+                  icon: const Icon(Icons.videocam_outlined, size: 20),
+                  onPressed: () => showDialog(
+                    context: context,
+                    builder: (_) => ProctoringDialog(examId: id, examTitle: exam['title']?.toString(), students: students),
+                  ),
+                ),
               if (perms.has(Permissions.examDelete))
-                IconButton(icon: const Icon(Icons.delete_outline, size: 20, color: AppColors.rose500), onPressed: () => _deleteExam(context, id)),
+                IconButton(
+                  tooltip: 'Delete exam',
+                  icon: Icon(Icons.delete_outline, size: 20, color: theme.colorScheme.error),
+                  onPressed: () => _deleteExam(context, exam),
+                ),
             ],
           ),
-          Text(exam['title']?.toString() ?? '', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-          Text(exam['subject']?.toString() ?? '', style: const TextStyle(color: AppColors.slate500)),
+          const SizedBox(height: 4),
+          Text(exam['title']?.toString() ?? '', style: theme.textTheme.titleMedium),
+          if ((exam['subject']?.toString() ?? '').isNotEmpty)
+            Text(exam['subject'].toString(), style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
           const SizedBox(height: 10),
-          Row(children: [
-            const Icon(Icons.access_time, size: 15, color: AppColors.slate400),
-            const SizedBox(width: 6),
-            Text('${exam['duration_minutes'] ?? 0} minutes', style: const TextStyle(fontSize: 13, color: AppColors.slate600)),
-            const SizedBox(width: 16),
-            const Icon(Icons.description_outlined, size: 15, color: AppColors.slate400),
-            const SizedBox(width: 6),
-            Text('${exam['total_marks'] ?? 0} marks', style: const TextStyle(fontSize: 13, color: AppColors.slate600)),
+          Wrap(spacing: 16, runSpacing: 6, children: [
+            _meta(context, Icons.timer_outlined, '${exam['duration_minutes'] ?? 0} minutes'),
+            _meta(context, Icons.star_outline, '${exam['total_marks'] ?? 0} marks'),
           ]),
           const SizedBox(height: 14),
           Row(
             children: [
+              if (canStatus)
+                Expanded(
+                  child: isActive
+                      ? OutlinedButton(
+                          style: OutlinedButton.styleFrom(foregroundColor: theme.colorScheme.error),
+                          onPressed: () => _setStatus(context, id, 'completed', 'Exam ended', 'Failed to end exam'),
+                          child: const Text('End Exam'),
+                        )
+                      : FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: AppColors.emerald600),
+                          onPressed: () => _setStatus(
+                            context,
+                            id,
+                            'active',
+                            isCompleted ? 'Exam restarted' : 'Exam started',
+                            isCompleted ? 'Failed to restart exam' : 'Failed to start exam',
+                          ),
+                          child: Text(isCompleted ? 'Restart' : 'Start Exam'),
+                        ),
+                ),
+              if (canStatus) const SizedBox(width: 10),
               Expanded(
-                child: isCompleted
-                    ? OutlinedButton(onPressed: () => _startExam(context, id, isRestart: true), child: const Text('Restart'))
-                    : isActive
-                        ? OutlinedButton(
-                            style: OutlinedButton.styleFrom(foregroundColor: AppColors.rose600),
-                            onPressed: () => _endExam(context, id),
-                            child: const Text('End Exam'))
-                        : ElevatedButton(
-                            style: ElevatedButton.styleFrom(backgroundColor: AppColors.emerald600),
-                            onPressed: () => _startExam(context, id),
-                            child: const Text('Start Exam')),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton(
+                child: FilledButton.tonal(
                   onPressed: () async {
                     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ExamBuilderPage(examId: id)));
                     onChanged();
@@ -188,27 +179,28 @@ class ExamsTab extends StatelessWidget {
               ),
             ],
           ),
+          if (isCompleted && canStatus) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: TextButton.icon(
+                onPressed: () => _togglePublish(context, id, published),
+                icon: Icon(published ? Icons.visibility_off_outlined : Icons.campaign_outlined),
+                label: Text(published ? 'Unpublish results' : 'Publish results'),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _statusChip(String status) {
-    Color bg = AppColors.amber100, fg = AppColors.amber700;
-    String label = 'SCHEDULED';
-    if (status == 'active') {
-      bg = AppColors.emerald100;
-      fg = AppColors.emerald700;
-      label = 'ACTIVE';
-    } else if (status == 'completed') {
-      bg = AppColors.slate100;
-      fg = AppColors.slate600;
-      label = 'COMPLETED';
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
-      child: Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.bold, fontSize: 11)),
-    );
+  Widget _meta(BuildContext context, IconData icon, String text) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(icon, size: 16, color: muted),
+      const SizedBox(width: 6),
+      Text(text, style: TextStyle(color: muted, fontWeight: FontWeight.w600, fontSize: 13)),
+    ]);
   }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
@@ -19,10 +20,18 @@ class ApiClient {
   ApiClient._();
   static final ApiClient instance = ApiClient._();
 
+  /// Long enough for a sleeping Render free-tier server to wake up, short
+  /// enough that an unreachable host never leaves a spinner running forever.
+  static const defaultTimeout = Duration(seconds: 60);
+
+  Future<http.Response> _send(Future<http.Response> request, Duration? timeout) {
+    return request.timeout(timeout ?? defaultTimeout).catchError(
+          (Object _) => throw ApiException('The server took too long to respond. Check your connection and try again.'),
+          test: (e) => e is TimeoutException,
+        );
+  }
+
   Uri _uri(String path, [Map<String, String>? query]) {
-    if (!AppConfig.isConfigured) {
-      throw ApiException('Server URL is not configured yet.');
-    }
     return Uri.parse('${AppConfig.baseUrl}$path').replace(queryParameters: query);
   }
 
@@ -52,48 +61,42 @@ class ApiClient {
     }
   }
 
-  Future<Map<String, dynamic>> get(String path, {Map<String, String>? query, bool auth = true, int retries = 1}) async {
+  Future<Map<String, dynamic>> get(String path, {Map<String, String>? query, bool auth = true, int retries = 1, Duration? timeout}) async {
     return _withRetry(retries, () async {
-      final res = await http.get(_uri(path, query), headers: await _headers(auth: auth, json: false));
+      final res = await _send(http.get(_uri(path, query), headers: await _headers(auth: auth, json: false)), timeout);
       return _handle(res);
     });
   }
 
   Future<Map<String, dynamic>> post(String path, {Map<String, dynamic>? body, bool auth = true, int retries = 1}) async {
     return _withRetry(retries, () async {
-      final res = await http.post(
-        _uri(path),
-        headers: await _headers(auth: auth),
-        body: jsonEncode(body ?? {}),
+      final res = await _send(
+        http.post(_uri(path), headers: await _headers(auth: auth), body: jsonEncode(body ?? {})),
+        null,
       );
       return _handle(res);
     });
   }
 
   Future<Map<String, dynamic>> put(String path, {Map<String, dynamic>? body, bool auth = true}) async {
-    final res = await http.put(
-      _uri(path),
-      headers: await _headers(auth: auth),
-      body: jsonEncode(body ?? {}),
-    );
+    final res = await _send(http.put(_uri(path), headers: await _headers(auth: auth), body: jsonEncode(body ?? {})), null);
     return _handle(res);
   }
 
   Future<Map<String, dynamic>> delete(String path, {Map<String, String>? query, Map<String, dynamic>? body, bool auth = true}) async {
-    final res = await http.delete(
-      _uri(path, query),
-      headers: await _headers(auth: auth, json: body != null),
-      body: body != null ? jsonEncode(body) : null,
+    final res = await _send(
+      http.delete(
+        _uri(path, query),
+        headers: await _headers(auth: auth, json: body != null),
+        body: body != null ? jsonEncode(body) : null,
+      ),
+      null,
     );
     return _handle(res);
   }
 
   Future<Map<String, dynamic>> patch(String path, {Map<String, dynamic>? body, bool auth = true}) async {
-    final res = await http.patch(
-      _uri(path),
-      headers: await _headers(auth: auth),
-      body: jsonEncode(body ?? {}),
-    );
+    final res = await _send(http.patch(_uri(path), headers: await _headers(auth: auth), body: jsonEncode(body ?? {})), null);
     return _handle(res);
   }
 

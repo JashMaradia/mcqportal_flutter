@@ -2,12 +2,16 @@ import 'dart:io';
 import 'package:excel/excel.dart' as xls;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../../constants/permissions.dart';
+import '../../core/widgets/widgets.dart';
 import '../../services/admin_service.dart';
+import '../../services/permissions_service.dart';
 import '../../theme/app_theme.dart';
+import 'admin_lookup.dart';
 
 /// Direct port of ExamBuilder.tsx: manage one exam's questions, including
-/// bulk import from a CSV or XLSX file (header-aware column detection,
-/// same as the original's XLSX.js-based import).
+/// bulk import from a CSV or XLSX file (header-aware column detection, same
+/// as the original's XLSX.js-based import).
 class ExamBuilderPage extends StatefulWidget {
   final String examId;
   const ExamBuilderPage({super.key, required this.examId});
@@ -19,8 +23,10 @@ class ExamBuilderPage extends StatefulWidget {
 class _ExamBuilderPageState extends State<ExamBuilderPage> {
   Map<String, dynamic>? _exam;
   List<Map<String, dynamic>> _questions = [];
+  final Set<String> _hidden = {};
   bool _loading = true;
   bool _importing = false;
+  bool _statusBusy = false;
 
   @override
   void initState() {
@@ -33,30 +39,22 @@ class _ExamBuilderPageState extends State<ExamBuilderPage> {
       final data = await AdminService.instance.fetchExamDetails(widget.examId);
       _exam = data;
       _questions = ((data['questions'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e)).toList();
+      if (mounted) setState(() => _loading = false);
     } catch (_) {
-      if (mounted) Navigator.of(context).pop();
-    }
-    if (mounted) setState(() => _loading = false);
-  }
-
-  Future<void> _deleteQuestion(String id) async {
-    try {
-      await AdminService.instance.deleteQuestion(id);
-      setState(() => _questions.removeWhere((q) => (q['id'] ?? q['_id']) == id));
-    } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to delete question')));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not load this exam')));
+      Navigator.of(context).pop();
     }
   }
 
   Future<void> _addQuestion() async {
-    final result = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => const _QuestionFormDialog());
-    if (result == null) return;
-    try {
-      final saved = await AdminService.instance.addQuestion({...result, 'exam_id': widget.examId});
-      setState(() => _questions.add(saved));
-    } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to add question')));
-    }
+    final saved = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _QuestionFormDialog(examId: widget.examId),
+    );
+    if (saved == null || !mounted) return;
+    setState(() => _questions.add(saved));
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Question added')));
   }
 
   Future<void> _toggleStatus() async {
@@ -67,34 +65,32 @@ class _ExamBuilderPageState extends State<ExamBuilderPage> {
     String? newEndTime;
     if (isExpired || status == 'expired') {
       newStatus = 'active';
-      newEndTime = DateTime.now().add(const Duration(days: 7)).toIso8601String();
+      newEndTime = DateTime.now().add(const Duration(days: 7)).toUtc().toIso8601String();
     }
+    setState(() => _statusBusy = true);
     try {
       await AdminService.instance.setExamStatus(widget.examId, newStatus, endTime: newEndTime);
-      setState(() {
-        _exam = {..._exam!, 'status': newStatus, if (newEndTime != null) 'end_time': newEndTime};
-      });
+      if (!mounted) return;
+      setState(() => _exam = {..._exam!, 'status': newStatus, 'end_time': ?newEndTime});
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(newStatus == 'active' ? 'Exam started' : 'Exam ended')));
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to update exam status')));
     }
+    if (mounted) setState(() => _statusBusy = false);
   }
 
   Future<void> _deleteExam() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Delete Exam'),
-        content: Text('Delete "${_exam?['title']}"? This permanently removes all questions, assignments, and student attempts.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
-          ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: AppColors.rose600), onPressed: () => Navigator.of(context).pop(true), child: const Text('Delete Exam')),
-        ],
-      ),
+    final ok = await confirmDestructive(
+      context,
+      title: 'Delete exam?',
+      message: '"${_exam?['title'] ?? ''}" and all its questions, assignments and student attempts will be removed permanently.',
     );
-    if (confirmed != true) return;
+    if (!ok) return;
     try {
       await AdminService.instance.deleteExam(widget.examId);
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Exam deleted')));
+      Navigator.of(context).pop();
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to delete exam')));
     }
@@ -107,7 +103,7 @@ class _ExamBuilderPageState extends State<ExamBuilderPage> {
 
     setState(() => _importing = true);
     try {
-      final rows = path.toLowerCase().endsWith('.csv') ? _parseCsv(File(path)) : _parseXlsx(File(path));
+      final rows = path.toLowerCase().endsWith('.csv') ? _parseCsv(await File(path).readAsString()) : _parseXlsx(File(path));
       final parsed = _mapRowsToQuestions(rows);
       var added = 0;
       for (final q in parsed) {
@@ -119,27 +115,64 @@ class _ExamBuilderPageState extends State<ExamBuilderPage> {
       await _fetchExam();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(added > 0 ? 'Imported $added questions.' : 'No valid questions found in file.')),
+          SnackBar(content: Text(added > 0 ? 'Imported $added question${added == 1 ? '' : 's'}' : 'No valid questions found in file')),
         );
       }
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to parse file.')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to read that file')));
     }
     if (mounted) setState(() => _importing = false);
   }
 
-  List<List<String>> _parseCsv(File file) {
-    final lines = file.readAsStringSync().split(RegExp(r'\r?\n')).where((l) => l.trim().isNotEmpty);
-    return lines.map((line) => line.split(',').map((c) => c.trim().replaceAll(RegExp(r'^"|"$'), '')).toList()).toList();
+  /// RFC 4180-style CSV: quoted fields may contain commas, newlines and "" escapes.
+  List<List<String>> _parseCsv(String input) {
+    final rows = <List<String>>[];
+    var row = <String>[];
+    final field = StringBuffer();
+    var inQuotes = false;
+    final text = input.startsWith('﻿') ? input.substring(1) : input;
+
+    for (var i = 0; i < text.length; i++) {
+      final ch = text[i];
+      if (inQuotes) {
+        if (ch == '"') {
+          if (i + 1 < text.length && text[i + 1] == '"') {
+            field.write('"');
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field.write(ch);
+        }
+      } else if (ch == '"') {
+        inQuotes = true;
+      } else if (ch == ',') {
+        row.add(field.toString().trim());
+        field.clear();
+      } else if (ch == '\n' || ch == '\r') {
+        if (ch == '\r' && i + 1 < text.length && text[i + 1] == '\n') i++;
+        row.add(field.toString().trim());
+        field.clear();
+        if (row.any((c) => c.isNotEmpty)) rows.add(row);
+        row = <String>[];
+      } else {
+        field.write(ch);
+      }
+    }
+    row.add(field.toString().trim());
+    if (row.any((c) => c.isNotEmpty)) rows.add(row);
+    return rows;
   }
 
   List<List<String>> _parseXlsx(File file) {
     final book = xls.Excel.decodeBytes(file.readAsBytesSync());
+    if (book.tables.isEmpty) return [];
     final sheet = book.tables[book.tables.keys.first]!;
     return sheet.rows.map((row) => row.map((cell) => cell?.value?.toString() ?? '').toList()).toList();
   }
 
-  /// Header-aware column mapping, matching handleFileUpload's findIdx() logic in ExamBuilder.tsx.
+  /// Header-aware column mapping, matching handleFileUpload's findIdx() in ExamBuilder.tsx.
   List<Map<String, dynamic>> _mapRowsToQuestions(List<List<String>> rows) {
     if (rows.isEmpty) return [];
 
@@ -148,7 +181,7 @@ class _ExamBuilderPageState extends State<ExamBuilderPage> {
 
     String clean(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
     final firstRow = rows.first;
-    final looksLikeHeader = firstRow.any((c) => [
+    final looksLikeHeader = firstRow.any((c) => const [
           'question', 'questions', 'questiontext', 'text', 'q', 'optiona', 'a', 'correctanswer', 'correctoption', 'answer', 'ans', 'marks', 'score'
         ].contains(clean(c)));
 
@@ -181,9 +214,9 @@ class _ExamBuilderPageState extends State<ExamBuilderPage> {
       final text = textIdx < row.length ? row[textIdx].trim() : '';
       if (text.isEmpty) continue;
 
-      var correct = (corrIdx < row.length ? row[corrIdx].trim().toUpperCase() : 'A');
+      var correct = corrIdx < row.length ? row[corrIdx].trim().toUpperCase() : 'A';
       if (correct.startsWith('OPTION')) correct = correct.replaceFirst('OPTION', '').trim();
-      if (!['A', 'B', 'C', 'D'].contains(correct)) {
+      if (!const ['A', 'B', 'C', 'D'].contains(correct)) {
         correct = const {'1': 'A', '2': 'B', '3': 'C', '4': 'D'}[correct] ?? 'A';
       }
       final marks = marksIdx < row.length ? (int.tryParse(row[marksIdx].trim()) ?? 1) : 1;
@@ -203,102 +236,167 @@ class _ExamBuilderPageState extends State<ExamBuilderPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (_loading) {
+      return Scaffold(appBar: AppBar(title: const Text('Manage Exam')), body: const SkeletonList());
+    }
 
+    final theme = Theme.of(context);
+    final perms = PermissionsService.instance;
     final status = _exam?['status']?.toString() ?? '';
     final endTime = DateTime.tryParse(_exam?['end_time']?.toString() ?? '');
     final isExpired = endTime != null && endTime.isBefore(DateTime.now());
+    final visible = _questions.where((q) => !_hidden.contains(idOf(q))).toList();
+    final totalMarks = visible.fold<num>(0, (sum, q) => sum + ((q['marks'] as num?) ?? 0));
+
+    final StatusChip statusChip = isExpired
+        ? const StatusChip('Expired', tone: Tone.danger)
+        : status == 'active'
+            ? const StatusChip('Active', tone: Tone.success, dot: true)
+            : status == 'completed'
+                ? const StatusChip('Completed')
+                : const StatusChip('Scheduled', tone: Tone.warning);
 
     return Scaffold(
-      backgroundColor: AppColors.slate50,
       appBar: AppBar(
-        title: Text(_exam?['title']?.toString() ?? 'Manage Exam'),
+        title: const Text('Manage Exam'),
         actions: [
-          TextButton(onPressed: _deleteExam, child: const Text('Delete', style: TextStyle(color: AppColors.rose600))),
-          TextButton(
-            onPressed: _toggleStatus,
-            child: Text(isExpired ? 'Enable' : (status == 'active' ? 'End Exam' : 'Start Exam')),
-          ),
-          const SizedBox(width: 8),
+          if (perms.has(Permissions.examDelete))
+            IconButton(tooltip: 'Delete exam', icon: Icon(Icons.delete_outline, color: theme.colorScheme.error), onPressed: _deleteExam),
         ],
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _importing ? null : _importFile,
-                  icon: _importing ? const SizedBox(height: 14, width: 14, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.upload_file, size: 18),
-                  label: Text(_importing ? 'Importing...' : 'Import CSV/XLSX'),
-                ),
+      floatingActionButton: perms.has(Permissions.questionCreate)
+          ? FloatingActionButton.extended(onPressed: _addQuestion, icon: const Icon(Icons.add), label: const Text('Add Question'))
+          : null,
+      body: RefreshIndicator(
+        onRefresh: _fetchExam,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+          children: [
+            AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Expanded(child: Text(_exam?['title']?.toString() ?? '', style: theme.textTheme.titleLarge)),
+                    statusChip,
+                  ]),
+                  if ((_exam?['subject']?.toString() ?? '').isNotEmpty)
+                    Text(_exam!['subject'].toString(), style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
+                  const SizedBox(height: 10),
+                  Wrap(spacing: 8, runSpacing: 6, children: [
+                    StatusChip('${visible.length} questions', tone: Tone.primary, icon: Icons.quiz_outlined),
+                    StatusChip('$totalMarks / ${_exam?['total_marks'] ?? 0} marks', icon: Icons.star_outline),
+                  ]),
+                  const SizedBox(height: 14),
+                  Row(children: [
+                    if (perms.has(Permissions.examUpdateStatus))
+                      Expanded(
+                        child: (!isExpired && status == 'active')
+                            ? OutlinedButton(
+                                style: OutlinedButton.styleFrom(foregroundColor: theme.colorScheme.error),
+                                onPressed: _statusBusy ? null : _toggleStatus,
+                                child: const Text('End Exam'),
+                              )
+                            : FilledButton(
+                                style: FilledButton.styleFrom(backgroundColor: AppColors.emerald600),
+                                onPressed: _statusBusy ? null : _toggleStatus,
+                                child: Text(isExpired ? 'Re-enable (7 days)' : 'Start Exam'),
+                              ),
+                      ),
+                    if (perms.has(Permissions.examUpdateStatus) && perms.has(Permissions.questionCreate)) const SizedBox(width: 10),
+                    if (perms.has(Permissions.questionCreate))
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _importing ? null : _importFile,
+                          icon: _importing
+                              ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Icon(Icons.upload_file_outlined),
+                          label: Text(_importing ? 'Importing...' : 'Import'),
+                        ),
+                      ),
+                  ]),
+                ],
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton.icon(onPressed: _addQuestion, icon: const Icon(Icons.add, size: 18), label: const Text('Add Question')),
+            ),
+            const SizedBox(height: 8),
+            const SectionHeader('Questions'),
+            if (visible.isEmpty)
+              const EmptyState(
+                icon: Icons.quiz_outlined,
+                title: 'No questions yet',
+                hint: 'Add questions one by one or import a CSV / XLSX file.',
               ),
-            ]),
-          ),
-          Expanded(
-            child: _questions.isEmpty
-                ? const Center(child: Text('No questions added yet.', style: TextStyle(color: AppColors.slate500)))
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-                    itemCount: _questions.length,
-                    itemBuilder: (context, i) => _questionCard(i),
-                  ),
-          ),
-        ],
+            for (var i = 0; i < visible.length; i++) _questionCard(theme, i, visible[i], perms.has(Permissions.questionDelete)),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _questionCard(int i) {
-    final q = _questions[i];
+  Widget _questionCard(ThemeData theme, int i, Map<String, dynamic> q, bool canDelete) {
+    final id = idOf(q);
     final correct = q['correct_option']?.toString();
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.slate200)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            Expanded(child: Text('Q${i + 1}. ${q['question_text'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w600))),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(color: AppColors.slate100, borderRadius: BorderRadius.circular(6)),
-              child: Text('${q['marks'] ?? 1} marks', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-            ),
-            IconButton(
-              icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.rose500),
-              onPressed: () => _deleteQuestion((q['id'] ?? q['_id']).toString()),
-            ),
-          ]),
-          const SizedBox(height: 8),
-          for (final opt in ['A', 'B', 'C', 'D'])
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: correct == opt ? AppColors.emerald50 : AppColors.slate50,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: correct == opt ? AppColors.emerald200 : AppColors.slate200),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: SwipeToDelete(
+        itemId: id,
+        enabled: canDelete,
+        undoMessage: 'Question deleted',
+        onHide: () => setState(() => _hidden.add(id)),
+        onRestore: () {
+          if (mounted) setState(() => _hidden.remove(id));
+        },
+        onCommit: () async {
+          await AdminService.instance.deleteQuestion(id);
+          if (mounted) {
+            setState(() {
+              _questions.removeWhere((x) => idOf(x) == id);
+              _hidden.remove(id);
+            });
+          }
+        },
+        child: AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Text('Q${i + 1}', style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary)),
+                const Spacer(),
+                StatusChip('${q['marks'] ?? 1} ${(q['marks'] ?? 1) == 1 ? 'mark' : 'marks'}'),
+              ]),
+              const SizedBox(height: 6),
+              Text('${q['question_text'] ?? ''}', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700, height: 1.4)),
+              const SizedBox(height: 10),
+              for (final opt in const ['A', 'B', 'C', 'D'])
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: correct == opt ? AppColors.emerald50 : theme.colorScheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(AppRadius.field),
+                    border: Border.all(color: correct == opt ? AppColors.emerald200 : theme.colorScheme.outlineVariant),
+                  ),
+                  child: Row(children: [
+                    Text(opt, style: TextStyle(fontWeight: FontWeight.w800, color: theme.colorScheme.onSurfaceVariant)),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text('${q['option_${opt.toLowerCase()}'] ?? ''}')),
+                    if (correct == opt) const Icon(Icons.check_circle, size: 18, color: AppColors.emerald600),
+                  ]),
                 ),
-                child: Text('$opt) ${q['option_${opt.toLowerCase()}'] ?? ''}', style: TextStyle(color: correct == opt ? AppColors.emerald800 : AppColors.slate600)),
-              ),
-            ),
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
+/// Add-question form. Saves inside the dialog and pops the created question.
 class _QuestionFormDialog extends StatefulWidget {
-  const _QuestionFormDialog();
+  final String examId;
+  const _QuestionFormDialog({required this.examId});
 
   @override
   State<_QuestionFormDialog> createState() => _QuestionFormDialogState();
@@ -307,93 +405,148 @@ class _QuestionFormDialog extends StatefulWidget {
 class _QuestionFormDialogState extends State<_QuestionFormDialog> {
   final _formKey = GlobalKey<FormState>();
   final _text = TextEditingController();
-  final _a = TextEditingController();
-  final _b = TextEditingController();
-  final _c = TextEditingController();
-  final _d = TextEditingController();
+  final _options = {for (final o in const ['A', 'B', 'C', 'D']) o: TextEditingController()};
   final _marks = TextEditingController(text: '1');
   String _correct = 'A';
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _marks.dispose();
+    for (final c in _options.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String? _required(String? v) => (v == null || v.trim().isEmpty) ? 'Required' : null;
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final saved = await AdminService.instance.addQuestion({
+        'exam_id': widget.examId,
+        'question_text': _text.text.trim(),
+        'option_a': _options['A']!.text.trim(),
+        'option_b': _options['B']!.text.trim(),
+        'option_c': _options['C']!.text.trim(),
+        'option_d': _options['D']!.text.trim(),
+        'correct_option': _correct,
+        'marks': int.parse(_marks.text.trim()),
+      });
+      if (mounted) Navigator.of(context).pop(saved);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = e.toString().replaceFirst('ApiException: ', '');
+        });
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 620),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(padding: EdgeInsets.all(16), child: Text('Add Question', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold))),
-            const Divider(height: 1),
-            Expanded(
-              child: Form(
-                key: _formKey,
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    TextFormField(
-                      controller: _text,
-                      maxLines: 3,
-                      decoration: const InputDecoration(labelText: 'Question Text'),
-                      validator: (v) => v!.trim().isEmpty ? 'Required' : null,
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(controller: _a, decoration: const InputDecoration(labelText: 'Option A'), validator: (v) => v!.trim().isEmpty ? 'Required' : null),
-                    const SizedBox(height: 8),
-                    TextFormField(controller: _b, decoration: const InputDecoration(labelText: 'Option B'), validator: (v) => v!.trim().isEmpty ? 'Required' : null),
-                    const SizedBox(height: 8),
-                    TextFormField(controller: _c, decoration: const InputDecoration(labelText: 'Option C'), validator: (v) => v!.trim().isEmpty ? 'Required' : null),
-                    const SizedBox(height: 8),
-                    TextFormField(controller: _d, decoration: const InputDecoration(labelText: 'Option D'), validator: (v) => v!.trim().isEmpty ? 'Required' : null),
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          initialValue: _correct,
-                          decoration: const InputDecoration(labelText: 'Correct Option'),
-                          items: const [
-                            DropdownMenuItem(value: 'A', child: Text('Option A')),
-                            DropdownMenuItem(value: 'B', child: Text('Option B')),
-                            DropdownMenuItem(value: 'C', child: Text('Option C')),
-                            DropdownMenuItem(value: 'D', child: Text('Option D')),
-                          ],
-                          onChanged: (v) => setState(() => _correct = v ?? 'A'),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextFormField(controller: _marks, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Marks')),
-                      ),
-                    ]),
-                  ],
-                ),
+    final theme = Theme.of(context);
+    return PopScope(
+      canPop: !_saving,
+      child: Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 22, 12, 4),
+                child: Row(children: [
+                  Icon(Icons.quiz_outlined, color: theme.colorScheme.primary),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text('Add Question', style: theme.textTheme.titleLarge)),
+                  IconButton(tooltip: 'Close', icon: const Icon(Icons.close), onPressed: _saving ? null : () => Navigator.of(context).pop()),
+                ]),
               ),
-            ),
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(children: [
-                Expanded(child: TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel'))),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () {
-                      if (!_formKey.currentState!.validate()) return;
-                      Navigator.of(context).pop({
-                        'question_text': _text.text.trim(),
-                        'option_a': _a.text.trim(),
-                        'option_b': _b.text.trim(),
-                        'option_c': _c.text.trim(),
-                        'option_d': _d.text.trim(),
-                        'correct_option': _correct,
-                        'marks': int.tryParse(_marks.text) ?? 1,
-                      });
-                    },
-                    child: const Text('Save Question'),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+                  child: Form(
+                    key: _formKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextFormField(
+                          controller: _text,
+                          minLines: 2,
+                          maxLines: 5,
+                          decoration: const InputDecoration(labelText: 'Question', alignLabelWithHint: true),
+                          validator: _required,
+                        ),
+                        const SizedBox(height: 12),
+                        for (final o in const ['A', 'B', 'C', 'D']) ...[
+                          TextFormField(
+                            controller: _options[o],
+                            decoration: InputDecoration(
+                              labelText: 'Option $o',
+                              prefixIcon: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Text(o, style: TextStyle(fontWeight: FontWeight.w800, color: theme.colorScheme.primary)),
+                              ),
+                              prefixIconConstraints: const BoxConstraints(minWidth: 44),
+                            ),
+                            validator: _required,
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        Text('Correct answer', style: theme.textTheme.labelLarge),
+                        const SizedBox(height: 6),
+                        SegmentedButton<String>(
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(value: 'A', label: Text('A')),
+                            ButtonSegment(value: 'B', label: Text('B')),
+                            ButtonSegment(value: 'C', label: Text('C')),
+                            ButtonSegment(value: 'D', label: Text('D')),
+                          ],
+                          selected: {_correct},
+                          onSelectionChanged: (s) => setState(() => _correct = s.first),
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _marks,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Marks', prefixIcon: Icon(Icons.star_outline)),
+                          validator: (v) {
+                            final n = int.tryParse(v?.trim() ?? '');
+                            return (n == null || n < 1) ? 'Enter a number ≥ 1' : null;
+                          },
+                        ),
+                        if (_error != null) ...[
+                          const SizedBox(height: 12),
+                          WarningBanner(message: _error!, icon: Icons.error_outline),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
-              ]),
-            ),
-          ],
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
+                child: FilledButton(
+                  onPressed: _saving ? null : _save,
+                  child: _saving
+                      ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+                      : const Text('Save Question'),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

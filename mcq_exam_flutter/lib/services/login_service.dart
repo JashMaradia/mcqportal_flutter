@@ -12,7 +12,7 @@ class LoginService {
   LoginService._();
   static final LoginService instance = LoginService._();
 
-  Future<void> login(String identifier, String password) async {
+  Future<void> login(String identifier, String password, {bool remember = true}) async {
     try {
       final data = await ApiClient.instance.post(
         '/api/auth/login',
@@ -24,7 +24,7 @@ class LoginService {
       if (token == null || user == null) {
         throw ApiException('Invalid credentials');
       }
-      await AuthService.instance.setSession(token, Map<String, dynamic>.from(user));
+      await AuthService.instance.setSession(token, Map<String, dynamic>.from(user), remember: remember);
     } on ApiException catch (e) {
       if (e.statusCode == 503 && e.body?['maintenance'] == true) {
         throw MaintenanceException((e.body?['message'] ?? 'System is under maintenance. Please check back shortly.').toString());

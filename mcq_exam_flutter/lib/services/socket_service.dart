@@ -7,7 +7,6 @@ class SocketService {
   io.Socket? _socket;
 
   void connectStudentDashboard({required void Function() onRefresh}) {
-    if (!AppConfig.isConfigured) return;
     disconnect();
     try {
       _socket = io.io(

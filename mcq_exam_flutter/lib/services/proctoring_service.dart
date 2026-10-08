@@ -49,7 +49,7 @@ class ProctoringService {
       final data = await _api.post('/api/proctoring/violation', body: {
         'examId': examId,
         'type': type,
-        if (evidenceSnapshot != null) 'evidenceSnapshot': evidenceSnapshot,
+        'evidenceSnapshot': ?evidenceSnapshot,
       });
       return data['success'] == true || data['status'] == 'submitted';
     } catch (_) {

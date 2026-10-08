@@ -3,8 +3,10 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_windowmanager_plus/flutter_windowmanager_plus.dart';
+import 'package:intl/intl.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../core/widgets/widgets.dart';
 import '../models/attempt_session.dart';
 import '../models/exam.dart';
 import '../models/user.dart';
@@ -263,12 +265,18 @@ class _ExamRoomPageState extends State<ExamRoomPage> with WidgetsBindingObserver
   }
 
   Future<void> _showAlert(String message) {
+    final critical = message.startsWith('CRITICAL') || message.startsWith('MALPRACTICE');
     return showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        content: Text(message),
-        actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('OK'))],
+      builder: (dialogContext) => AlertDialog(
+        icon: Icon(
+          critical ? Icons.gpp_bad_outlined : Icons.warning_amber_rounded,
+          color: critical ? Theme.of(dialogContext).colorScheme.error : AppColors.amber500,
+          size: 40,
+        ),
+        content: Text(message, textAlign: TextAlign.center),
+        actions: [FilledButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('OK'))],
       ),
     );
   }
@@ -308,8 +316,17 @@ class _ExamRoomPageState extends State<ExamRoomPage> with WidgetsBindingObserver
       return const Scaffold(
         backgroundColor: AppColors.slate900,
         body: Center(
-          child: Text('STARTING SECURELY...',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 2, fontSize: 12)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppLogo(size: 64, radius: 18),
+              SizedBox(height: 24),
+              SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white)),
+              SizedBox(height: 16),
+              Text('STARTING SECURELY...',
+                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 2, fontSize: 12)),
+            ],
+          ),
         ),
       );
     }
@@ -320,48 +337,80 @@ class _ExamRoomPageState extends State<ExamRoomPage> with WidgetsBindingObserver
   // ---- Waiting room ----
 
   Widget _waitingRoom() {
+    final theme = Theme.of(context);
     final exam = _examInfo;
     final isUpcoming = _waitingSecondsLeft > 0;
     final proctored = _proctoring?.proctored ?? false;
     final cameraReady = _proctoring?.cameraController?.value.isInitialized ?? false;
 
     return Scaffold(
-      backgroundColor: AppColors.slate50,
-      appBar: AppBar(title: Text(exam?.title ?? 'Exam')),
+      appBar: AppBar(title: const Text('Waiting Room')),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
           children: [
-            Text(exam?.description.isNotEmpty == true ? exam!.description : 'Please read the instructions carefully before starting.',
-                style: const TextStyle(color: AppColors.slate500)),
+            AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(exam?.title ?? 'Exam', style: theme.textTheme.titleLarge),
+                  const SizedBox(height: 6),
+                  Text(
+                    exam?.description.isNotEmpty == true ? exam!.description : 'Please read the instructions carefully before starting.',
+                    style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    StatusChip('${exam?.durationMinutes ?? 0} mins', tone: Tone.primary, icon: Icons.timer_outlined),
+                    if (exam?.startTime != null)
+                      StatusChip(DateFormat('dd MMM, hh:mm a').format(exam!.startTime!.toLocal()), icon: Icons.event_outlined),
+                    if (proctored) const StatusChip('Proctored', tone: Tone.warning, icon: Icons.videocam_outlined),
+                  ]),
+                ],
+              ),
+            ),
+            if (proctored) ...[const SizedBox(height: 12), _cameraVerificationCard(cameraReady)],
+            const SizedBox(height: 12),
+            AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Rules & Regulations', style: theme.textTheme.titleMedium),
+                  const SizedBox(height: 12),
+                  _rule(Icons.timer_outlined, 'The exam will automatically submit when the timer ends. Duration: ${exam?.durationMinutes ?? 0} minutes.'),
+                  _rule(Icons.phonelink_lock_outlined, 'Do not leave the app or switch to another app during the exam.'),
+                  _rule(Icons.screenshot_monitor_outlined, 'The screen will be locked to prevent screenshots and screen recording.'),
+                  if ((exam?.negativeMarkingValue ?? 0) > 0)
+                    _rule(Icons.remove_circle_outline,
+                        'This exam has negative marking. Each incorrect answer deducts ${exam!.negativeMarkingValue} marks.',
+                        warn: true),
+                ],
+              ),
+            ),
             const SizedBox(height: 20),
-            if (proctored) _cameraVerificationCard(cameraReady),
-            if (proctored) const SizedBox(height: 20),
-            const Text('Rules & Regulations', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.slate800)),
-            const SizedBox(height: 10),
-            _rule('The exam will automatically submit when the timer ends. Duration: ${exam?.durationMinutes ?? 0} minutes.'),
-            _rule('Do not leave the app or switch to another app during the exam.'),
-            _rule('The screen will be locked to prevent screenshots and screen recording.'),
-            if ((exam?.negativeMarkingValue ?? 0) > 0)
-              _rule('This exam has negative marking. Each incorrect answer deducts ${exam!.negativeMarkingValue} marks.', warn: true),
-            const SizedBox(height: 24),
             if (isUpcoming)
-              _pillBox('Starts in: ${_formatDuration(_waitingSecondsLeft)}', AppColors.slate100, AppColors.slate700)
+              _countdownPill()
             else if (exam?.status == 'active')
               (proctored && !cameraReady)
-                  ? ElevatedButton.icon(
-                      onPressed: () => _proctoring!.startProctoringManually().then((_) => setState(() {})),
-                      icon: const Icon(Icons.camera_alt),
-                      label: const Text('Grant Camera Permission to Start Exam'),
+                  ? FilledButton.icon(
+                      onPressed: () => _proctoring!.startProctoringManually().then((_) {
+                        if (mounted) setState(() {});
+                      }),
+                      icon: const Icon(Icons.camera_alt_outlined),
+                      label: const Text('Grant Camera Permission to Start'),
                     )
-                  : ElevatedButton.icon(
+                  : FilledButton.icon(
                       onPressed: _initExam,
-                      icon: const Icon(Icons.flag),
-                      style: ElevatedButton.styleFrom(backgroundColor: AppColors.emerald600),
+                      style: FilledButton.styleFrom(backgroundColor: AppColors.emerald600),
+                      icon: const Icon(Icons.flag_outlined),
                       label: Text(exam?.attemptStatus == 'in_progress' ? 'Resume Exam' : 'Start Exam'),
                     )
             else
-              _pillBox('Waiting for Admin to start...', AppColors.slate100, AppColors.slate500),
+              const WarningBanner(
+                tone: Tone.neutral,
+                icon: Icons.hourglass_empty_rounded,
+                message: 'Waiting for the admin to start this exam...',
+              ),
             const SizedBox(height: 12),
             OutlinedButton.icon(
               onPressed: () => Navigator.of(context).pop(),
@@ -374,71 +423,99 @@ class _ExamRoomPageState extends State<ExamRoomPage> with WidgetsBindingObserver
     );
   }
 
-  Widget _cameraVerificationCard(bool cameraReady) {
+  Widget _countdownPill() {
+    final scheme = Theme.of(context).colorScheme;
     return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: AppColors.indigo50, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.indigo100)),
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+      decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: BorderRadius.circular(AppRadius.button)),
+      child: Column(
+        children: [
+          Text('Starts in', style: TextStyle(color: scheme.onPrimaryContainer, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Text(
+            _formatDuration(_waitingSecondsLeft),
+            style: TextStyle(
+              color: scheme.onPrimaryContainer,
+              fontSize: 28,
+              fontWeight: FontWeight.w800,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cameraVerificationCard(bool cameraReady) {
+    final theme = Theme.of(context);
+    return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.camera_alt, color: AppColors.indigo600),
+              Icon(Icons.videocam_outlined, color: theme.colorScheme.primary),
               const SizedBox(width: 10),
-              const Expanded(
-                child: Text('Camera Verification Required', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.slate900)),
-              ),
+              Expanded(child: Text('Camera Verification', style: theme.textTheme.titleMedium)),
               cameraReady
-                  ? _pillBox('Active', AppColors.emerald100, AppColors.emerald800, small: true)
-                  : _pillBox('Action Needed', AppColors.amber100, AppColors.amber800, small: true),
+                  ? const StatusChip('Active', tone: Tone.success, dot: true)
+                  : const StatusChip('Action Needed', tone: Tone.warning),
             ],
           ),
           const SizedBox(height: 12),
           if (cameraReady && _proctoring?.cameraController != null)
             ClipRRect(
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(AppRadius.banner),
               child: SizedBox(
-                height: 140,
+                height: 160,
+                width: double.infinity,
                 child: Transform.flip(flipX: true, child: CameraPreview(_proctoring!.cameraController!)),
               ),
             )
-          else
-            ElevatedButton.icon(
-              onPressed: () => _proctoring!.requestCamera().then((_) => setState(() {})),
-              icon: const Icon(Icons.camera_alt),
-              label: const Text('Grant Camera Access & Preview'),
+          else ...[
+            Text(
+              'This exam is proctored. Allow camera access and check your preview before you start.',
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
             ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _proctoring!.requestCamera().then((_) {
+                  if (mounted) setState(() {});
+                }),
+                icon: const Icon(Icons.camera_alt_outlined),
+                label: const Text('Grant Camera Access & Preview'),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _rule(String text, {bool warn = false}) {
+  Widget _rule(IconData icon, String text, {bool warn = false}) {
+    final theme = Theme.of(context);
+    final color = warn ? theme.colorScheme.error : theme.colorScheme.onSurfaceVariant;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Container(width: 6, height: 6, decoration: BoxDecoration(color: warn ? AppColors.rose500 : AppColors.slate400, shape: BoxShape.circle)),
-          ),
+          Icon(icon, size: 18, color: color),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(text, style: TextStyle(color: warn ? AppColors.rose700 : AppColors.slate600, fontWeight: warn ? FontWeight.bold : FontWeight.normal)),
+            child: Text(
+              text,
+              style: TextStyle(
+                color: warn ? theme.colorScheme.error : theme.colorScheme.onSurface,
+                fontWeight: warn ? FontWeight.w700 : FontWeight.normal,
+                height: 1.35,
+              ),
+            ),
           ),
         ],
       ),
-    );
-  }
-
-  Widget _pillBox(String text, Color bg, Color fg, {bool small = false}) {
-    return Container(
-      width: small ? null : double.infinity,
-      padding: EdgeInsets.symmetric(horizontal: small ? 10 : 16, vertical: small ? 5 : 16),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(small ? 20 : 12)),
-      child: Text(text, style: TextStyle(color: fg, fontWeight: FontWeight.bold, fontSize: small ? 11 : 14)),
     );
   }
 
@@ -459,21 +536,26 @@ class _ExamRoomPageState extends State<ExamRoomPage> with WidgetsBindingObserver
     final isLowTime = _timeLeft > 0 && _timeLeft <= 300;
 
     return Scaffold(
-      backgroundColor: AppColors.slate50,
       endDrawer: _navigatorDrawer(questions, attemptedCount),
       body: SafeArea(
         child: Stack(
           children: [
             Column(
               children: [
-                _examHeader(isLowTime),
+                _examHeader(isLowTime, attemptedCount, questions.length),
                 Expanded(
                   child: !_isProctorReady
-                      ? const Center(child: CircularProgressIndicator(color: AppColors.indigo600))
+                      ? const Center(child: CircularProgressIndicator())
                       : (currentQ == null
-                          ? const Center(child: Text('No questions available for this exam.'))
+                          ? const Center(
+                              child: EmptyState(
+                                icon: Icons.quiz_outlined,
+                                title: 'No questions available',
+                                hint: 'The admin has not added questions to this exam yet.',
+                              ),
+                            )
                           : SingleChildScrollView(
-                              padding: const EdgeInsets.all(20),
+                              padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
                               child: _questionCard(currentQ, questions.length),
                             )),
                 ),
@@ -511,37 +593,73 @@ class _ExamRoomPageState extends State<ExamRoomPage> with WidgetsBindingObserver
     );
   }
 
-  Widget _examHeader(bool isLowTime) {
-    return Container(
-      color: AppColors.white,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
+  Widget _examHeader(bool isLowTime, int attempted, int total) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final timerColors = isLowTime ? Tone.danger.colors : const ToneColors(AppColors.indigo50, AppColors.indigo700);
+    return Material(
+      color: scheme.surface,
+      child: Column(
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+            child: Row(
               children: [
-                const Text('Exam in Progress', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                if (isLowTime)
-                  const Text('Time is running out!', style: TextStyle(color: AppColors.rose600, fontWeight: FontWeight.bold, fontSize: 10)),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _examInfo?.title ?? 'Exam in Progress',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      Text(
+                        isLowTime ? 'Time is running out!' : '$attempted of $total answered',
+                        style: TextStyle(
+                          color: isLowTime ? scheme.error : scheme.onSurfaceVariant,
+                          fontWeight: isLowTime ? FontWeight.w700 : FontWeight.w500,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(color: timerColors.background, borderRadius: BorderRadius.circular(AppRadius.field)),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.timer_outlined, size: 18, color: timerColors.foreground),
+                      const SizedBox(width: 6),
+                      Text(
+                        _formatDuration(_timeLeft),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: timerColors.foreground,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(tooltip: 'Refresh connection', icon: const Icon(Icons.refresh), onPressed: _refreshConnection),
+                Builder(
+                  builder: (context) => IconButton(
+                    tooltip: 'Question navigator',
+                    icon: const Icon(Icons.grid_view_rounded),
+                    onPressed: () => Scaffold.of(context).openEndDrawer(),
+                  ),
+                ),
               ],
             ),
           ),
-          Builder(
-            builder: (context) => IconButton(icon: const Icon(Icons.grid_view), onPressed: () => Scaffold.of(context).openEndDrawer()),
-          ),
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _refreshConnection),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: isLowTime ? AppColors.rose50 : AppColors.slate50,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: isLowTime ? AppColors.rose200 : AppColors.slate200),
-            ),
-            child: Text(
-              _formatDuration(_timeLeft),
-              style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'monospace', color: isLowTime ? AppColors.rose700 : AppColors.slate800),
-            ),
+          LinearProgressIndicator(
+            value: total == 0 ? 0 : attempted / total,
+            minHeight: 3,
+            backgroundColor: scheme.surfaceContainerHighest,
           ),
         ],
       ),
@@ -549,31 +667,30 @@ class _ExamRoomPageState extends State<ExamRoomPage> with WidgetsBindingObserver
   }
 
   Widget _questionCard(ExamQuestion q, int totalQuestions) {
+    final theme = Theme.of(context);
     final selected = _answers[q.id];
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.slate200)),
+    return AppCard(
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('QUESTION ${_currentIdx + 1} OF $totalQuestions',
-                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.slate400, letterSpacing: 0.5)),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(color: AppColors.slate100, borderRadius: BorderRadius.circular(6)),
-                child: Text('${q.marks} Marks', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.slate600)),
+              Expanded(
+                child: Text(
+                  'Question ${_currentIdx + 1} of $totalQuestions',
+                  style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
               ),
+              StatusChip('${q.marks} ${q.marks == 1 ? 'Mark' : 'Marks'}', tone: Tone.primary),
             ],
           ),
-          const SizedBox(height: 16),
-          Text(q.questionText, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: AppColors.slate900, height: 1.4)),
-          const SizedBox(height: 20),
-          for (final opt in ['A', 'B', 'C', 'D'])
+          const SizedBox(height: 14),
+          Text(q.questionText, style: theme.textTheme.titleMedium?.copyWith(fontSize: 18, height: 1.45)),
+          const SizedBox(height: 18),
+          for (final opt in const ['A', 'B', 'C', 'D'])
             if (q.optionFor(opt) != null) _optionButton(q, opt, selected == opt),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           _navigationButtons(totalQuestions),
         ],
       ),
@@ -581,30 +698,48 @@ class _ExamRoomPageState extends State<ExamRoomPage> with WidgetsBindingObserver
   }
 
   Widget _optionButton(ExamQuestion q, String opt, bool isSelected) {
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => _saveAnswer(q.id, opt),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: isSelected ? AppColors.indigo50 : AppColors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: isSelected ? AppColors.indigo600 : AppColors.slate200, width: 2),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 22,
-                height: 22,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: isSelected ? AppColors.indigo600 : AppColors.slate300, width: 2)),
-                child: isSelected ? Container(width: 10, height: 10, decoration: const BoxDecoration(color: AppColors.indigo600, shape: BoxShape.circle)) : null,
-              ),
-              const SizedBox(width: 14),
-              Expanded(child: Text(q.optionFor(opt) ?? '', style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.slate700))),
-            ],
+      child: Material(
+        color: isSelected ? scheme.primaryContainer : scheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.banner),
+          side: BorderSide(color: isSelected ? scheme.primary : scheme.outlineVariant, width: isSelected ? 2 : 1),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _saveAnswer(q.id, opt),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: isSelected ? scheme.primary : scheme.surfaceContainer,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    opt,
+                    style: TextStyle(fontWeight: FontWeight.w800, color: isSelected ? scheme.onPrimary : scheme.onSurfaceVariant),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    q.optionFor(opt) ?? '',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: isSelected ? scheme.onPrimaryContainer : scheme.onSurface,
+                    ),
+                  ),
+                ),
+                if (isSelected) Icon(Icons.check_circle, color: scheme.primary),
+              ],
+            ),
           ),
         ),
       ),
@@ -620,34 +755,46 @@ class _ExamRoomPageState extends State<ExamRoomPage> with WidgetsBindingObserver
     final allViewedAndAnswered = _viewed.contains(totalQuestions - 1) && unansweredIndices.isEmpty;
 
     return Row(
-      mainAxisAlignment: MainAxisAlignment.end,
       children: [
         if (hasOtherUnanswered)
-          TextButton(
-            style: TextButton.styleFrom(backgroundColor: AppColors.amber100, foregroundColor: AppColors.amber700),
-            onPressed: () {
-              final next = unansweredIndices.firstWhere((i) => i > _currentIdx, orElse: () => unansweredIndices.first);
-              _goTo(next);
-            },
-            child: const Text('SKIP'),
+          Expanded(
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.amber800,
+                side: const BorderSide(color: AppColors.amber200),
+                backgroundColor: AppColors.amber100,
+              ),
+              onPressed: () {
+                final next = unansweredIndices.firstWhere((i) => i > _currentIdx, orElse: () => unansweredIndices.first);
+                _goTo(next);
+              },
+              child: const Text('Skip'),
+            ),
           ),
-        const SizedBox(width: 10),
-        if (allViewedAndAnswered)
-          ElevatedButton(onPressed: () => _showSubmitConfirm(totalQuestions), child: const Text('SUBMIT'))
-        else
-          OutlinedButton(
-            onPressed: () {
-              if (_currentIdx == totalQuestions - 1) {
-                _goTo(unansweredIndices.isNotEmpty ? unansweredIndices.first : _currentIdx);
-              } else if (_viewed.contains(totalQuestions - 1)) {
-                final next = unansweredIndices.firstWhere((i) => i > _currentIdx, orElse: () => _currentIdx + 1);
-                _goTo(next.clamp(0, totalQuestions - 1));
-              } else {
-                _goTo(_currentIdx + 1);
-              }
-            },
-            child: Text(_currentIdx == totalQuestions - 1 ? 'REVIEW SKIPPED' : 'NEXT'),
-          ),
+        if (hasOtherUnanswered) const SizedBox(width: 10),
+        Expanded(
+          child: allViewedAndAnswered
+              ? FilledButton.icon(
+                  onPressed: () => _showSubmitConfirm(totalQuestions),
+                  icon: const Icon(Icons.send_rounded),
+                  label: const Text('Submit'),
+                )
+              : FilledButton.tonalIcon(
+                  onPressed: () {
+                    if (_currentIdx == totalQuestions - 1) {
+                      _goTo(unansweredIndices.isNotEmpty ? unansweredIndices.first : _currentIdx);
+                    } else if (_viewed.contains(totalQuestions - 1)) {
+                      final next = unansweredIndices.firstWhere((i) => i > _currentIdx, orElse: () => _currentIdx + 1);
+                      _goTo(next.clamp(0, totalQuestions - 1));
+                    } else {
+                      _goTo(_currentIdx + 1);
+                    }
+                  },
+                  iconAlignment: IconAlignment.end,
+                  icon: const Icon(Icons.arrow_forward_rounded),
+                  label: Text(_currentIdx == totalQuestions - 1 ? 'Review Skipped' : 'Next'),
+                ),
+        ),
       ],
     );
   }
@@ -660,18 +807,23 @@ class _ExamRoomPageState extends State<ExamRoomPage> with WidgetsBindingObserver
   }
 
   Widget _navigatorDrawer(List<ExamQuestion> questions, int attemptedCount) {
-    final skippedCount = _viewed.where((i) => !_answers.containsKey(questions[i].id) || _answers[questions[i].id]!.isEmpty).length;
+    final theme = Theme.of(context);
+    final skippedCount = _viewed.where((i) => i < questions.length && (!_answers.containsKey(questions[i].id) || _answers[questions[i].id]!.isEmpty)).length;
     final remainingCount = questions.length - attemptedCount - skippedCount;
 
     return Drawer(
       child: SafeArea(
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              color: AppColors.slate50,
-              child: const Text('NAVIGATOR', style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1, color: AppColors.slate600)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(child: Text('Question Navigator', style: theme.textTheme.titleMedium)),
+                  IconButton(tooltip: 'Close', icon: const Icon(Icons.close), onPressed: () => Navigator.of(context).pop()),
+                ],
+              ),
             ),
             Expanded(
               child: GridView.count(
@@ -680,19 +832,18 @@ class _ExamRoomPageState extends State<ExamRoomPage> with WidgetsBindingObserver
                 mainAxisSpacing: 10,
                 crossAxisSpacing: 10,
                 children: [
-                  for (var i = 0; i < questions.length; i++)
-                    _navigatorCell(i, questions[i]),
+                  for (var i = 0; i < questions.length; i++) _navigatorCell(i, questions[i]),
                 ],
               ),
             ),
-            Container(
+            const Divider(),
+            Padding(
               padding: const EdgeInsets.all(16),
-              color: AppColors.slate50,
               child: Column(
                 children: [
-                  _legendRow('Attempted', AppColors.indigo600, attemptedCount),
+                  _legendRow('Attempted', theme.colorScheme.primary, attemptedCount),
                   _legendRow('Skipped', AppColors.amber400, skippedCount),
-                  _legendRow('Remaining', AppColors.white, remainingCount, border: true),
+                  _legendRow('Remaining', theme.colorScheme.surface, remainingCount, border: true),
                 ],
               ),
             ),
@@ -703,64 +854,64 @@ class _ExamRoomPageState extends State<ExamRoomPage> with WidgetsBindingObserver
   }
 
   Widget _navigatorCell(int i, ExamQuestion q) {
+    final scheme = Theme.of(context).colorScheme;
     final isAnswered = _answers.containsKey(q.id) && _answers[q.id]!.isNotEmpty;
     final isCurrent = i == _currentIdx;
     final locked = i < _currentIdx;
 
-    Color bg = AppColors.white;
-    Color border = AppColors.slate200;
-    Color fg = AppColors.slate600;
+    Color bg = scheme.surface;
+    Color border = scheme.outlineVariant;
+    Color fg = scheme.onSurfaceVariant;
     if (isAnswered) {
-      bg = AppColors.indigo600;
-      border = AppColors.indigo600;
-      fg = Colors.white;
+      bg = scheme.primary;
+      border = scheme.primary;
+      fg = scheme.onPrimary;
     } else if (_viewed.contains(i)) {
       bg = AppColors.amber400;
       border = AppColors.amber400;
       fg = Colors.white;
     }
 
-    return InkWell(
-      onTap: locked
-          ? null
-          : () {
-              _goTo(i);
-              Navigator.of(context).pop();
-            },
-      borderRadius: BorderRadius.circular(10),
-      child: Opacity(
-        opacity: locked ? 0.5 : 1,
-        child: Container(
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: isCurrent ? AppColors.indigo500 : border, width: isCurrent ? 2.5 : 1.5),
-          ),
-          alignment: Alignment.center,
-          child: Text('${i + 1}', style: TextStyle(fontWeight: FontWeight.bold, color: fg)),
+    return Opacity(
+      opacity: locked ? 0.5 : 1,
+      child: Material(
+        color: bg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.field),
+          side: BorderSide(color: isCurrent ? AppColors.indigo900 : border, width: isCurrent ? 2.5 : 1),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.field),
+          onTap: locked
+              ? null
+              : () {
+                  _goTo(i);
+                  Navigator.of(context).pop();
+                },
+          child: Center(child: Text('${i + 1}', style: TextStyle(fontWeight: FontWeight.w800, color: fg))),
         ),
       ),
     );
   }
 
   Widget _legendRow(String label, Color color, int count, {bool border = false}) {
+    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 14,
-                height: 14,
-                decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(4), border: border ? Border.all(color: AppColors.slate300) : null),
-              ),
-              const SizedBox(width: 10),
-              Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppColors.slate500)),
-            ],
+          Container(
+            width: 14,
+            height: 14,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(4),
+              border: border ? Border.all(color: theme.colorScheme.outline) : null,
+            ),
           ),
-          Text('$count', style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.slate900)),
+          const SizedBox(width: 10),
+          Expanded(child: Text(label, style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontWeight: FontWeight.w600))),
+          Text('$count', style: const TextStyle(fontWeight: FontWeight.w800)),
         ],
       ),
     );
@@ -770,14 +921,18 @@ class _ExamRoomPageState extends State<ExamRoomPage> with WidgetsBindingObserver
     final answered = _answers.values.where((v) => v.isNotEmpty).length;
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
+        icon: Icon(Icons.send_rounded, color: Theme.of(dialogContext).colorScheme.primary, size: 36),
         title: const Text('Submit Exam?'),
-        content: Text('You are about to submit your exam. You have answered $answered out of $totalQuestions questions. This action cannot be undone.'),
+        content: Text(
+          'You have answered $answered out of $totalQuestions questions. This action cannot be undone.',
+          textAlign: TextAlign.center,
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-          ElevatedButton(
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancel')),
+          FilledButton(
             onPressed: () {
-              Navigator.of(context).pop();
+              Navigator.of(dialogContext).pop();
               _submitExam();
             },
             child: const Text('Yes, Submit'),

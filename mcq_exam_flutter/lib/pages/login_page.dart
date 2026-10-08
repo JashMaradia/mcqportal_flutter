@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
-import '../config/app_config.dart';
-import '../services/login_service.dart';
+import '../core/widgets/widgets.dart';
 import '../services/api_client.dart';
 import '../services/auth_service.dart';
+import '../services/login_service.dart';
 import '../theme/app_theme.dart';
+import 'admin/admin_dashboard_page.dart';
 import 'public_results_page.dart';
 import 'student_dashboard_page.dart';
-import 'admin/admin_dashboard_page.dart';
-import 'server_settings_page.dart';
 
-/// Direct port of Login.tsx (identifier/password form, maintenance-mode
-/// screen). Keyboard easter-egg to dismiss maintenance mode is dropped since
-/// it doesn't apply to a touch UI; a settings (gear) button is added instead
-/// to point the app at your deployed backend.
+enum _LoginRole { student, admin }
+
+/// Port of Login.tsx. The Admin/Student toggle only changes the field's
+/// label and keyboard - the backend still decides the role, and routing
+/// after login follows the role it returns.
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
 
@@ -25,6 +25,9 @@ class _LoginPageState extends State<LoginPage> {
   final _passwordCtrl = TextEditingController();
   final _formKey = GlobalKey<FormState>();
 
+  _LoginRole _role = _LoginRole.student;
+  bool _remember = true;
+  bool _obscure = true;
   bool _checking = true;
   bool _submitting = false;
   String? _error;
@@ -37,52 +40,40 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _checkStatus() async {
-    if (!AppConfig.isConfigured) {
-      setState(() => _checking = false);
-      return;
-    }
     try {
-      final data = await ApiClient.instance.get('/api/status', auth: false);
+      // Short timeout: if the server is asleep/unreachable, show the form anyway.
+      final data = await ApiClient.instance.get('/api/status', auth: false, timeout: const Duration(seconds: 8));
       if (data['maintenanceMode'] == true) {
         _maintenanceMessage = data['message']?.toString();
       }
     } catch (_) {
-      // Ignore, same as the web client (checking = false either way).
+      // Same as the web client: show the form either way.
     }
     if (mounted) setState(() => _checking = false);
   }
 
   Future<void> _handleLogin() async {
-    if (!AppConfig.isConfigured) {
-      _openServerSettings();
-      return;
-    }
     if (!_formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
     setState(() {
       _submitting = true;
       _error = null;
     });
     try {
-      await LoginService.instance.login(_identifierCtrl.text.trim(), _passwordCtrl.text);
+      await LoginService.instance.login(_identifierCtrl.text.trim(), _passwordCtrl.text, remember: _remember);
       final user = await AuthService.instance.getUser();
       if (!mounted) return;
       final isAdmin = user?.isAdmin ?? false;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => isAdmin ? const AdminDashboardPage() : const StudentDashboardPage()),
-      );
+      Navigator.of(
+        context,
+      ).pushReplacement(MaterialPageRoute(builder: (_) => isAdmin ? const AdminDashboardPage() : const StudentDashboardPage()));
     } on MaintenanceException catch (e) {
-      setState(() => _maintenanceMessage = e.message);
+      if (mounted) setState(() => _maintenanceMessage = e.message);
     } catch (e) {
-      setState(() => _error = e.toString().replaceFirst('ApiException: ', ''));
+      if (mounted) setState(() => _error = e.toString().replaceFirst('ApiException: ', ''));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
-  }
-
-  void _openServerSettings() {
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ServerSettingsPage())).then((_) {
-      if (mounted) setState(() {});
-    });
   }
 
   @override
@@ -95,40 +86,107 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     if (_checking) {
-      return const Scaffold(
-        backgroundColor: AppColors.slate50,
-        body: Center(child: CircularProgressIndicator(color: AppColors.indigo600)),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
+    if (_maintenanceMessage != null) return _maintenanceView();
 
-    if (_maintenanceMessage != null) {
-      return Scaffold(
-        backgroundColor: AppColors.slate50,
-        body: SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 420),
-                padding: const EdgeInsets.all(32),
-                decoration: BoxDecoration(
-                  color: AppColors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.amber200),
-                ),
+    final theme = Theme.of(context);
+    final isAdmin = _role == _LoginRole.admin;
+
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Form(
+                key: _formKey,
                 child: Column(
-                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Icon(Icons.error_outline, color: AppColors.amber500, size: 48),
-                    const SizedBox(height: 16),
-                    const Text('System Maintenance',
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.slate900)),
-                    const SizedBox(height: 8),
-                    Text(_maintenanceMessage!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.slate600)),
+                    const Center(child: AppLogo()),
                     const SizedBox(height: 20),
+                    Text('LJ University', textAlign: TextAlign.center, style: theme.textTheme.headlineSmall),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Exam Portal · Sign in to continue',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 28),
+                    SegmentedButton<_LoginRole>(
+                      segments: const [
+                        ButtonSegment(value: _LoginRole.student, label: Text('Student'), icon: Icon(Icons.person_outline)),
+                        ButtonSegment(
+                          value: _LoginRole.admin,
+                          label: Text('Admin'),
+                          icon: Icon(Icons.admin_panel_settings_outlined),
+                        ),
+                      ],
+                      selected: {_role},
+                      onSelectionChanged: (s) => setState(() {
+                        _role = s.first;
+                        _error = null;
+                      }),
+                    ),
+                    const SizedBox(height: 20),
+                    TextFormField(
+                      controller: _identifierCtrl,
+                      keyboardType: isAdmin ? TextInputType.emailAddress : TextInputType.text,
+                      textInputAction: TextInputAction.next,
+                      autocorrect: false,
+                      decoration: InputDecoration(
+                        labelText: isAdmin ? 'Admin Email' : 'Enrollment Number',
+                        prefixIcon: Icon(isAdmin ? Icons.alternate_email : Icons.badge_outlined),
+                      ),
+                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 14),
+                    TextFormField(
+                      controller: _passwordCtrl,
+                      obscureText: _obscure,
+                      textInputAction: TextInputAction.done,
+                      onFieldSubmitted: (_) => _submitting ? null : _handleLogin(),
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        suffixIcon: IconButton(
+                          tooltip: _obscure ? 'Show password' : 'Hide password',
+                          icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                          onPressed: () => setState(() => _obscure = !_obscure),
+                        ),
+                      ),
+                      validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 4),
+                    CheckboxListTile(
+                      value: _remember,
+                      onChanged: (v) => setState(() => _remember = v ?? true),
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      dense: true,
+                      title: const Text('Remember me'),
+                    ),
+                    if (_error != null) ...[
+                      WarningBanner(message: _error!, icon: Icons.error_outline),
+                      const SizedBox(height: 12),
+                    ],
+                    const SizedBox(height: 4),
+                    FilledButton(
+                      onPressed: _submitting ? null : _handleLogin,
+                      child: _submitting
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                            )
+                          : const Text('Login'),
+                    ),
+                    const SizedBox(height: 16),
                     TextButton(
-                      onPressed: () => setState(() => _maintenanceMessage = null),
-                      child: const Text('Retry'),
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PublicResultsPage())),
+                      child: const Text('Want to check your exam results?'),
                     ),
                   ],
                 ),
@@ -136,122 +194,44 @@ class _LoginPageState extends State<LoginPage> {
             ),
           ),
         ),
-      );
-    }
+      ),
+    );
+  }
 
+  Widget _maintenanceView() {
+    final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: AppColors.slate50,
       body: SafeArea(
-        child: Stack(
-          children: [
-            Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  decoration: BoxDecoration(
-                    color: AppColors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.slate200),
-                  ),
-                  padding: const EdgeInsets.all(28),
-                  child: Form(
-                    key: _formKey,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const SizedBox(height: 8),
-                        const Text(
-                          'LJ University Exam Portal',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: AppColors.slate900),
-                        ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Sign in to continue to your account.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: AppColors.slate500, fontSize: 13),
-                        ),
-                        const SizedBox(height: 28),
-                        if (!AppConfig.isConfigured)
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 16),
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: AppColors.amber100,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: AppColors.amber200),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.info_outline, color: AppColors.amber700, size: 18),
-                                const SizedBox(width: 8),
-                                const Expanded(
-                                  child: Text(
-                                    'Server not configured yet.',
-                                    style: TextStyle(color: AppColors.amber800, fontSize: 12, fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                                TextButton(onPressed: _openServerSettings, child: const Text('Set up')),
-                              ],
-                            ),
-                          ),
-                        const Text('Enrollment Number / Email',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.slate700)),
-                        const SizedBox(height: 6),
-                        TextFormField(
-                          controller: _identifierCtrl,
-                          decoration: const InputDecoration(hintText: 'Enrollment Number or Admin Email'),
-                          validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
-                        ),
-                        const SizedBox(height: 16),
-                        const Text('Password',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.slate700)),
-                        const SizedBox(height: 6),
-                        TextFormField(
-                          controller: _passwordCtrl,
-                          obscureText: true,
-                          decoration: const InputDecoration(hintText: '••••••••'),
-                          validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                        ),
-                        if (_error != null) ...[
-                          const SizedBox(height: 12),
-                          Text(_error!, style: const TextStyle(color: AppColors.rose600, fontWeight: FontWeight.w600, fontSize: 13)),
-                        ],
-                        const SizedBox(height: 20),
-                        ElevatedButton(
-                          onPressed: _submitting ? null : _handleLogin,
-                          child: _submitting
-                              ? const SizedBox(
-                                  height: 18,
-                                  width: 18,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                              : const Text('Sign In'),
-                        ),
-                        const SizedBox(height: 20),
-                        Center(
-                          child: TextButton(
-                            onPressed: () => Navigator.of(context)
-                                .push(MaterialPageRoute(builder: (_) => const PublicResultsPage())),
-                            child: const Text('Want to check your exam results?'),
-                          ),
-                        ),
-                      ],
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: AppCard(
+                padding: const EdgeInsets.all(28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.construction_rounded, color: AppColors.amber500, size: 52),
+                    const SizedBox(height: 16),
+                    Text('System Maintenance', style: theme.textTheme.titleLarge),
+                    const SizedBox(height: 8),
+                    Text(
+                      _maintenanceMessage!,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
                     ),
-                  ),
+                    const SizedBox(height: 20),
+                    OutlinedButton.icon(
+                      onPressed: () => setState(() => _maintenanceMessage = null),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Retry'),
+                    ),
+                  ],
                 ),
               ),
             ),
-            Positioned(
-              top: 4,
-              right: 4,
-              child: IconButton(
-                icon: const Icon(Icons.settings_outlined, color: AppColors.slate400),
-                onPressed: _openServerSettings,
-                tooltip: 'Server settings',
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

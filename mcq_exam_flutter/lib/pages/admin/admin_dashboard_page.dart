@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import '../../constants/permissions.dart';
+import '../../core/widgets/widgets.dart';
+import '../../models/user.dart';
 import '../../services/admin_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/permissions_service.dart';
-import '../../theme/app_theme.dart';
 import '../login_page.dart';
 import 'tabs/admins_tab.dart';
 import 'tabs/blocked_tab.dart';
@@ -11,15 +12,14 @@ import 'tabs/departments_tab.dart';
 import 'tabs/exams_tab.dart';
 import 'tabs/live_tracking_tab.dart';
 import 'tabs/maintenance_tab.dart';
+import 'tabs/overview_tab.dart';
 import 'tabs/results_tab.dart';
 import 'tabs/roles_tab.dart';
 import 'tabs/students_tab.dart';
 
-/// Direct port of AdminDashboard.tsx: a permission-gated tab shell. Each tab
-/// is its own widget (tabs/*.dart); this page owns the shared data (exams,
-/// students, admins, roles, results, departments, blocked students) and the
-/// handlers that mutate it, passed down to the tabs - same shape as the
-/// original's single-component state, just split across files for size.
+/// Port of AdminDashboard.tsx: permission-gated sections behind a Drawer on
+/// phones and a NavigationRail from 800 px up. This page owns the shared
+/// data and passes it to the section widgets in tabs/.
 class AdminDashboardPage extends StatefulWidget {
   const AdminDashboardPage({super.key});
 
@@ -27,31 +27,36 @@ class AdminDashboardPage extends StatefulWidget {
   State<AdminDashboardPage> createState() => _AdminDashboardPageState();
 }
 
-class _AdminTab {
+class _AdminSection {
   final String id;
   final String label;
-  final String permission;
-  const _AdminTab(this.id, this.label, this.permission);
+  final IconData icon;
+  final IconData selectedIcon;
+  final List<String> anyOf;
+  const _AdminSection(this.id, this.label, this.icon, this.selectedIcon, this.anyOf);
 }
 
 class _AdminDashboardPageState extends State<AdminDashboardPage> {
-  static const _allTabs = [
-    _AdminTab('exams', 'Exams', Permissions.examView),
-    _AdminTab('results', 'Results', Permissions.resultView),
-    _AdminTab('students', 'Students', Permissions.studentView),
-    _AdminTab('admins', 'Admins', Permissions.adminView),
-    _AdminTab('roles', 'Roles', Permissions.roleView),
-    _AdminTab('departments', 'Departments', Permissions.departmentView),
-    _AdminTab('live', 'Live Tracking', Permissions.proctoringViewSession),
-    _AdminTab('blocked', 'Blocked', Permissions.studentViewBlocked),
-    _AdminTab('maintenance', 'Maintenance', Permissions.systemViewMaintenance),
+  static const _allSections = [
+    _AdminSection('overview', 'Overview', Icons.dashboard_outlined, Icons.dashboard_rounded,
+        [Permissions.examView, Permissions.resultView, Permissions.studentView]),
+    _AdminSection('exams', 'Exams', Icons.quiz_outlined, Icons.quiz_rounded, [Permissions.examView]),
+    _AdminSection('results', 'Results', Icons.bar_chart_outlined, Icons.bar_chart_rounded, [Permissions.resultView]),
+    _AdminSection('students', 'Students', Icons.school_outlined, Icons.school_rounded, [Permissions.studentView]),
+    _AdminSection('admins', 'Admins', Icons.admin_panel_settings_outlined, Icons.admin_panel_settings, [Permissions.adminView]),
+    _AdminSection('roles', 'Roles', Icons.key_outlined, Icons.key, [Permissions.roleView]),
+    _AdminSection('departments', 'Departments', Icons.apartment_outlined, Icons.apartment, [Permissions.departmentView]),
+    _AdminSection('live', 'Live Tracking', Icons.sensors_outlined, Icons.sensors, [Permissions.proctoringViewSession]),
+    _AdminSection('blocked', 'Blocked', Icons.block_outlined, Icons.block, [Permissions.studentViewBlocked]),
+    _AdminSection('maintenance', 'Maintenance', Icons.construction_outlined, Icons.construction, [Permissions.systemViewMaintenance]),
   ];
 
   final _admin = AdminService.instance;
   final _perms = PermissionsService.instance;
 
-  String _activeTab = 'exams';
+  String _active = 'overview';
   bool _loading = true;
+  AppUser? _user;
 
   List<Map<String, dynamic>> exams = [];
   List<Map<String, dynamic>> students = [];
@@ -61,7 +66,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   List<Map<String, dynamic>> departments = [];
   List<Map<String, dynamic>> blockedStudents = [];
 
-  List<_AdminTab> get _availableTabs => _allTabs.where((t) => _perms.has(t.permission)).toList();
+  List<_AdminSection> get _available => _allSections.where((s) => s.anyOf.any(_perms.has)).toList();
 
   @override
   void initState() {
@@ -71,22 +76,22 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   }
 
   Future<void> _bootstrap() async {
+    _user = await AuthService.instance.getUser();
     await _perms.load();
+    _onPermissionsChanged();
     await fetchData();
   }
 
   void _onPermissionsChanged() {
     if (!mounted) return;
-    final available = _availableTabs;
-    if (available.isNotEmpty && !available.any((t) => t.id == _activeTab)) {
-      setState(() => _activeTab = available.first.id);
-    } else {
-      setState(() {});
-    }
+    final available = _available;
+    setState(() {
+      if (available.isNotEmpty && !available.any((s) => s.id == _active)) _active = available.first.id;
+    });
   }
 
   Future<void> fetchData() async {
-    setState(() => _loading = true);
+    if (mounted) setState(() => _loading = true);
     await Future.wait([
       fetchExams(),
       if (_perms.has(Permissions.studentView)) fetchStudents(),
@@ -156,85 +161,127 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
 
   @override
   Widget build(BuildContext context) {
-    final available = _availableTabs;
-    return Scaffold(
-      backgroundColor: AppColors.slate50,
-      appBar: AppBar(
-        title: const Text('Exam Portal - Admin'),
-        actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: fetchData),
-          IconButton(icon: const Icon(Icons.logout), onPressed: _handleSignOut),
-        ],
-      ),
-      body: SafeArea(
-        child: (_loading || _perms.loading)
-            ? const Center(child: CircularProgressIndicator(color: AppColors.indigo600))
-            : available.isEmpty
-                ? _noAccess()
-                : Column(
-                    children: [
-                      _tabBar(available),
-                      Expanded(child: _activeTabBody()),
-                    ],
-                  ),
-      ),
-    );
-  }
+    final available = _available;
+    final current = available.where((s) => s.id == _active).firstOrNull;
 
-  Widget _noAccess() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= 800;
+      final appBar = AppBar(
+        title: Text(current?.label ?? 'Admin'),
+        actions: [
+          IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh), onPressed: fetchData),
+          if (wide) IconButton(tooltip: 'Sign out', icon: const Icon(Icons.logout), onPressed: _handleSignOut),
+        ],
+      );
+      final body = SafeArea(top: false, child: _body(available));
+
+      if (!wide) {
+        return Scaffold(appBar: appBar, drawer: _drawer(available), body: body);
+      }
+      final selected = available.indexWhere((s) => s.id == _active);
+      return Scaffold(
+        appBar: appBar,
+        body: Row(
           children: [
-            const Icon(Icons.error_outline, color: AppColors.amber500, size: 48),
-            const SizedBox(height: 12),
-            const Text('No Access Permissions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-            const SizedBox(height: 6),
-            const Text(
-              'Your administrative account does not have permission to view any dashboard sections. '
-              'Please contact a Super Administrator to assign the necessary roles and permissions.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.slate500),
-            ),
+            if (available.isNotEmpty)
+              LayoutBuilder(
+                builder: (context, rail) => SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: rail.maxHeight),
+                    child: IntrinsicHeight(
+                      child: NavigationRail(
+                        selectedIndex: selected < 0 ? 0 : selected,
+                        onDestinationSelected: (i) => setState(() => _active = available[i].id),
+                        destinations: [
+                          for (final s in available)
+                            NavigationRailDestination(icon: Icon(s.icon), selectedIcon: Icon(s.selectedIcon), label: Text(s.label)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            const VerticalDivider(width: 1),
+            Expanded(child: body),
           ],
         ),
-      ),
-    );
+      );
+    });
   }
 
-  Widget _tabBar(List<_AdminTab> available) {
-    return Container(
-      color: AppColors.white,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: available.map((tab) {
-            final selected = tab.id == _activeTab;
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: ChoiceChip(
-                label: Text(tab.label),
-                selected: selected,
-                onSelected: (_) => setState(() => _activeTab = tab.id),
-                selectedColor: AppColors.indigo600,
-                labelStyle: TextStyle(
-                  color: selected ? Colors.white : AppColors.slate600,
-                  fontWeight: FontWeight.w600,
+  Widget _drawer(List<_AdminSection> available) {
+    final theme = Theme.of(context);
+    final selected = available.indexWhere((s) => s.id == _active);
+    return NavigationDrawer(
+      selectedIndex: selected < 0 ? null : selected,
+      onDestinationSelected: (i) {
+        Navigator.of(context).pop();
+        setState(() => _active = available[i].id);
+      },
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 16, 16),
+          child: Row(
+            children: [
+              const AppLogo(size: 48, radius: 14),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Exam Portal Admin', style: theme.textTheme.titleMedium),
+                    if ((_user?.email ?? '').isNotEmpty)
+                      Text(_user!.email!, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
+                  ],
                 ),
-                backgroundColor: AppColors.slate100,
               ),
-            );
-          }).toList(),
+            ],
+          ),
         ),
-      ),
+        const Divider(indent: 24, endIndent: 24),
+        const SizedBox(height: 8),
+        for (final s in available)
+          NavigationDrawerDestination(icon: Icon(s.icon), selectedIcon: Icon(s.selectedIcon), label: Text(s.label)),
+        const Padding(padding: EdgeInsets.symmetric(horizontal: 24, vertical: 8), child: Divider()),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: ListTile(
+            shape: const StadiumBorder(),
+            leading: Icon(Icons.logout, color: theme.colorScheme.error),
+            title: Text('Sign out', style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w600)),
+            onTap: () {
+              Navigator.of(context).pop();
+              _handleSignOut();
+            },
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _activeTabBody() {
-    switch (_activeTab) {
+  Widget _body(List<_AdminSection> available) {
+    if (_loading || _perms.loading) return const SkeletonList();
+    if (available.isEmpty) {
+      return const Center(
+        child: EmptyState(
+          icon: Icons.lock_outline,
+          title: 'No access permissions',
+          hint: 'Your account cannot view any dashboard section. Ask a Super Administrator to assign a role.',
+        ),
+      );
+    }
+    switch (_active) {
+      case 'overview':
+        return OverviewTab(
+          exams: exams,
+          students: students,
+          results: results,
+          departments: departments,
+          onRefresh: fetchData,
+          onOpen: (id) {
+            if (available.any((s) => s.id == id)) setState(() => _active = id);
+          },
+        );
       case 'exams':
         return ExamsTab(exams: exams, students: students, onChanged: fetchExams);
       case 'results':

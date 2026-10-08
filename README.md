@@ -65,10 +65,9 @@ flutter pub get
 flutter run          # or: flutter build apk --release
 ```
 
-On first launch, tap the gear icon on the login screen (or the "Set up" prompt) and enter your
-backend's URL — e.g. `https://your-app.onrender.com`, or `http://192.168.1.20:3000` for a
-server running on your PC while a physical phone is on the same Wi-Fi. This is stored on-device
-only; it is **not** a database credential.
+The app is hard-wired to the Render deployment (`https://mcqportal-flutter.onrender.com`) in
+`mcq_exam_flutter/lib/config/app_config.dart`. To point a build at a different server, change
+that one value and rebuild. It is a URL, **not** a database credential.
 
 ### Android permissions
 

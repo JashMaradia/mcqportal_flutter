@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../../constants/permissions.dart';
+import '../../../core/widgets/widgets.dart';
 import '../../../services/admin_service.dart';
 import '../../../services/permissions_service.dart';
-import '../../../theme/app_theme.dart';
+import '../admin_lookup.dart';
 
 /// Port of the 'students' tab in AdminDashboard.tsx.
 class StudentsTab extends StatefulWidget {
@@ -18,134 +19,177 @@ class _StudentsTabState extends State<StudentsTab> {
   String _search = '';
   String _deptFilter = 'All';
   final Set<String> _selected = {};
+  final Set<String> _hidden = {};
 
-  List<String> get _departments => widget.students.map((s) => s['department']?.toString() ?? '').where((d) => d.isNotEmpty).toSet().toList();
+  List<String> get _departments =>
+      widget.students.map((s) => s['department']?.toString() ?? '').where((d) => d.isNotEmpty).toSet().toList()..sort();
 
   List<Map<String, dynamic>> get _filtered {
     return widget.students.where((s) {
+      if (_hidden.contains(idOf(s))) return false;
       if (_deptFilter != 'All' && s['department'] != _deptFilter) return false;
-      if (_search.isNotEmpty && !(s['enrollment_number'] ?? '').toString().toLowerCase().contains(_search.toLowerCase())) return false;
+      if (_search.isNotEmpty) {
+        final q = _search.toLowerCase();
+        final enr = (s['enrollment_number'] ?? '').toString().toLowerCase();
+        final name = (s['name'] ?? '').toString().toLowerCase();
+        if (!enr.contains(q) && !name.contains(q)) return false;
+      }
       return true;
     }).toList();
   }
 
   Future<void> _addStudent() async {
-    final result = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (_) => const _AddStudentDialog(),
-    );
-    if (result == null) return;
-    try {
-      await AdminService.instance.addStudent(result);
-      await widget.onChanged();
-    } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to add student')));
-    }
-  }
-
-  Future<void> _deleteStudent(String id) async {
-    try {
-      await AdminService.instance.deleteStudent(id);
-      await widget.onChanged();
-    } catch (_) {}
+    final added = await showDialog<bool>(context: context, builder: (_) => const _AddStudentDialog());
+    if (added != true) return;
+    await widget.onChanged();
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Student added successfully')));
   }
 
   Future<void> _bulkDelete() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Delete Students'),
-        content: Text('Delete ${_selected.length} student(s)? This cannot be undone.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.rose600),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final ok = await confirmDestructive(
+      context,
+      title: 'Delete ${_selected.length} student(s)?',
+      message: 'The selected student accounts will be permanently removed.',
     );
-    if (confirmed != true) return;
+    if (!ok) return;
     try {
       await AdminService.instance.bulkDeleteStudents(_selected.toList());
-      setState(() => _selected.clear());
+      if (mounted) setState(_selected.clear);
       await widget.onChanged();
-    } catch (_) {}
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Students deleted')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to delete students')));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final perms = PermissionsService.instance;
+    final canDelete = perms.has(Permissions.studentDelete);
+    final canBulk = perms.has(Permissions.studentBulkDelete);
     final filtered = _filtered;
+    final departments = _departments;
+
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: perms.has(Permissions.studentCreate)
-          ? FloatingActionButton.extended(onPressed: _addStudent, icon: const Icon(Icons.add), label: const Text('Add Student'))
+          ? FloatingActionButton.extended(onPressed: _addStudent, icon: const Icon(Icons.person_add_alt_1), label: const Text('Add Student'))
           : null,
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(children: [
-              TextField(
-                decoration: const InputDecoration(hintText: 'Search enrollment no.', isDense: true),
-                onChanged: (v) => setState(() => _search = v),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: DropdownButtonFormField<String>(
-                  initialValue: _deptFilter,
-                  isExpanded: true,
-                  decoration: const InputDecoration(isDense: true, labelText: 'Department'),
-                  items: [
-                    const DropdownMenuItem(value: 'All', child: Text('All Departments')),
-                    ..._departments.map((d) => DropdownMenuItem(value: d, child: Text(d))),
-                  ],
-                  onChanged: (v) => setState(() => _deptFilter = v ?? 'All'),
-                ),
-              ),
-            ]),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: TextField(
+              decoration: const InputDecoration(hintText: 'Search name or enrollment no.', prefixIcon: Icon(Icons.search), isDense: true),
+              onChanged: (v) => setState(() => _search = v),
+            ),
           ),
-          if (_selected.isNotEmpty)
+          if (departments.isNotEmpty)
+            SizedBox(
+              height: 52,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                children: [
+                  ChoiceChip(label: const Text('All'), selected: _deptFilter == 'All', onSelected: (_) => setState(() => _deptFilter = 'All')),
+                  for (final d in departments) ...[
+                    const SizedBox(width: 8),
+                    ChoiceChip(label: Text(d), selected: _deptFilter == d, onSelected: (_) => setState(() => _deptFilter = d)),
+                  ],
+                ],
+              ),
+            ),
+          if (_selected.isNotEmpty && canBulk)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: AppColors.rose600),
-                  onPressed: _bulkDelete,
-                  icon: const Icon(Icons.delete),
-                  label: Text('Delete Selected (${_selected.length})'),
-                ),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Row(
+                children: [
+                  Expanded(child: Text('${_selected.length} selected', style: theme.textTheme.labelLarge)),
+                  TextButton(onPressed: () => setState(_selected.clear), child: const Text('Clear')),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: theme.colorScheme.error),
+                    onPressed: _bulkDelete,
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('Delete'),
+                  ),
+                ],
               ),
             ),
           Expanded(
-            child: filtered.isEmpty
-                ? const Center(child: Text('No students available.', style: TextStyle(color: AppColors.slate500)))
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
-                    itemCount: filtered.length,
-                    itemBuilder: (context, i) {
-                      final s = filtered[i];
-                      final id = (s['id'] ?? s['_id']).toString();
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.slate200)),
-                        child: CheckboxListTile(
-                          value: _selected.contains(id),
-                          onChanged: (v) => setState(() => v == true ? _selected.add(id) : _selected.remove(id)),
-                          controlAffinity: ListTileControlAffinity.leading,
-                          title: Text(s['name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Text('${s['enrollment_number'] ?? ''} • ${s['department'] ?? '-'} ${s['division'] ?? ''}'),
-                          secondary: perms.has(Permissions.studentDelete)
-                              ? IconButton(icon: const Icon(Icons.delete_outline, color: AppColors.rose500), onPressed: () => _deleteStudent(id))
-                              : null,
-                        ),
-                      );
-                    },
-                  ),
+            child: RefreshIndicator(
+              onRefresh: widget.onChanged,
+              child: filtered.isEmpty
+                  ? ListView(children: const [
+                      EmptyState(icon: Icons.school_outlined, title: 'No students', hint: 'Try a different search or filter.'),
+                    ])
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+                      itemCount: filtered.length,
+                      itemBuilder: (context, i) {
+                        final s = filtered[i];
+                        final id = idOf(s);
+                        final name = s['name']?.toString() ?? '';
+                        final refresh = widget.onChanged;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: SwipeToDelete(
+                            itemId: id,
+                            enabled: canDelete,
+                            undoMessage: 'Student deleted',
+                            onHide: () => setState(() {
+                              _hidden.add(id);
+                              _selected.remove(id);
+                            }),
+                            onRestore: () {
+                              if (mounted) setState(() => _hidden.remove(id));
+                            },
+                            onCommit: () async {
+                              await AdminService.instance.deleteStudent(id);
+                              await refresh();
+                              if (mounted) setState(() => _hidden.remove(id));
+                            },
+                            child: AppCard(
+                              padding: const EdgeInsets.fromLTRB(4, 8, 12, 8),
+                              child: Row(
+                                children: [
+                                  if (canBulk)
+                                    Checkbox(
+                                      value: _selected.contains(id),
+                                      onChanged: (v) => setState(() => v == true ? _selected.add(id) : _selected.remove(id)),
+                                    )
+                                  else
+                                    const SizedBox(width: 12),
+                                  CircleAvatar(
+                                    backgroundColor: theme.colorScheme.primaryContainer,
+                                    child: Text(
+                                      name.isEmpty ? '?' : name[0].toUpperCase(),
+                                      style: TextStyle(color: theme.colorScheme.onPrimaryContainer, fontWeight: FontWeight.w800),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(name, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                                        Text(
+                                          '${s['enrollment_number'] ?? ''}',
+                                          style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 13),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  if ((s['department']?.toString() ?? '').isNotEmpty)
+                                    StatusChip('${s['department']}${(s['division']?.toString() ?? '').isNotEmpty ? ' · ${s['division']}' : ''}'),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
           ),
         ],
       ),
@@ -168,38 +212,55 @@ class _AddStudentDialogState extends State<_AddStudentDialog> {
   final _division = TextEditingController();
 
   @override
+  void dispose() {
+    for (final c in [_name, _enrollment, _department, _division]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String? _required(String? v) => (v == null || v.trim().isEmpty) ? 'Required' : null;
+
+  @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Add Student'),
-      content: Form(
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextFormField(controller: _name, decoration: const InputDecoration(labelText: 'Name'), validator: (v) => v!.isEmpty ? 'Required' : null),
-            TextFormField(
-              controller: _enrollment,
-              decoration: const InputDecoration(labelText: 'Enrollment Number (14 digits)'),
-              validator: (v) => (v == null || !RegExp(r'^\d{14}$').hasMatch(v)) ? 'Must be exactly 14 digits' : null,
-            ),
-            TextFormField(controller: _department, decoration: const InputDecoration(labelText: 'Department'), validator: (v) => v!.isEmpty ? 'Required' : null),
-            TextFormField(controller: _division, decoration: const InputDecoration(labelText: 'Division'), validator: (v) => v!.isEmpty ? 'Required' : null),
-          ],
+    return AppFormDialog(
+      title: 'Add Student',
+      icon: Icons.person_add_alt_1,
+      formKey: _formKey,
+      submitLabel: 'Add Student',
+      onSubmit: () => AdminService.instance.addStudent({
+        'name': _name.text.trim(),
+        'enrollment_number': _enrollment.text.trim(),
+        'department': _department.text.trim(),
+        'division': _division.text.trim(),
+      }),
+      children: [
+        TextFormField(
+          controller: _name,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(labelText: 'Name', prefixIcon: Icon(Icons.person_outline)),
+          validator: _required,
         ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-        ElevatedButton(
-          onPressed: () {
-            if (!_formKey.currentState!.validate()) return;
-            Navigator.of(context).pop({
-              'name': _name.text.trim(),
-              'enrollment_number': _enrollment.text.trim(),
-              'department': _department.text.trim(),
-              'division': _division.text.trim(),
-            });
-          },
-          child: const Text('Add'),
+        const SizedBox(height: 12),
+        TextFormField(
+          controller: _enrollment,
+          keyboardType: TextInputType.number,
+          maxLength: 14,
+          decoration: const InputDecoration(labelText: 'Enrollment number', prefixIcon: Icon(Icons.badge_outlined), counterText: ''),
+          validator: (v) => (v == null || !RegExp(r'^\d{14}$').hasMatch(v.trim())) ? 'Must be exactly 14 digits' : null,
+        ),
+        const SizedBox(height: 12),
+        TextFormField(
+          controller: _department,
+          decoration: const InputDecoration(labelText: 'Department', prefixIcon: Icon(Icons.apartment_outlined)),
+          validator: _required,
+        ),
+        const SizedBox(height: 12),
+        TextFormField(
+          controller: _division,
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(labelText: 'Division', prefixIcon: Icon(Icons.tag)),
+          validator: _required,
         ),
       ],
     );
