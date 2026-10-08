@@ -1,0 +1,474 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "LJ Exam Portal — Full App Architecture",
+    "locale": "en",
+    "output": ".archify/architecture-mcq-portal-20261008-105100/mcq-portal.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/JashMaradia/mcqportal_flutter.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "a9c1bda94afc927a9d285f50debc892653137c0f"
+    }
+  },
+  "components": [
+    {
+      "id": "student",
+      "type": "external",
+      "label": "Student",
+      "sublabel": "Android phone",
+      "icon": "person",
+      "pos": [
+        40,
+        300
+      ],
+      "size": [
+        130,
+        60
+      ],
+      "sources": [
+        {
+          "path": "mcq_exam_flutter/lib/pages/login_page.dart",
+          "line": 118,
+          "end_line": 130,
+          "label": "Student / Admin login toggle"
+        }
+      ]
+    },
+    {
+      "id": "admin",
+      "type": "external",
+      "label": "Admin",
+      "sublabel": "permission-gated",
+      "icon": "person",
+      "pos": [
+        40,
+        130
+      ],
+      "size": [
+        130,
+        60
+      ],
+      "sources": [
+        {
+          "path": "mcq_exam_flutter/lib/pages/login_page.dart",
+          "line": 118,
+          "end_line": 130,
+          "label": "Student / Admin login toggle"
+        }
+      ]
+    },
+    {
+      "id": "student_ui",
+      "type": "frontend",
+      "label": "Student screens",
+      "sublabel": "Home · Exam Room · Results",
+      "tag": "Flutter",
+      "pos": [
+        310,
+        300
+      ],
+      "size": [
+        170,
+        60
+      ],
+      "sources": [
+        {
+          "path": "mcq_exam_flutter/lib/pages/student_dashboard_page.dart",
+          "line": 21,
+          "label": "student shell"
+        },
+        {
+          "path": "mcq_exam_flutter/lib/pages/student_dashboard_page.dart",
+          "line": 182,
+          "label": "bottom NavigationBar"
+        },
+        {
+          "path": "mcq_exam_flutter/lib/pages/exam_room_page.dart",
+          "line": 23,
+          "label": "exam room"
+        }
+      ]
+    },
+    {
+      "id": "admin_ui",
+      "type": "frontend",
+      "label": "Admin dashboard",
+      "sublabel": "10 sections + Exam Builder",
+      "tag": "Flutter",
+      "pos": [
+        310,
+        130
+      ],
+      "size": [
+        170,
+        60
+      ],
+      "sources": [
+        {
+          "path": "mcq_exam_flutter/lib/pages/admin/admin_dashboard_page.dart",
+          "line": 40,
+          "label": "permission-gated sections"
+        },
+        {
+          "path": "mcq_exam_flutter/lib/pages/admin/admin_dashboard_page.dart",
+          "line": 215,
+          "label": "NavigationDrawer"
+        },
+        {
+          "path": "mcq_exam_flutter/lib/pages/admin/exam_builder_page.dart",
+          "line": 15,
+          "label": "exam builder"
+        }
+      ]
+    },
+    {
+      "id": "proctor",
+      "type": "security",
+      "label": "Proctoring",
+      "sublabel": "camera + ML Kit labels",
+      "tag": "on device",
+      "pos": [
+        310,
+        450
+      ],
+      "size": [
+        170,
+        60
+      ],
+      "sources": [
+        {
+          "path": "mcq_exam_flutter/lib/pages/exam_room_page.dart",
+          "line": 70,
+          "label": "exam room creates controller"
+        },
+        {
+          "path": "mcq_exam_flutter/lib/proctoring/proctoring_controller.dart",
+          "line": 101,
+          "label": "front camera"
+        },
+        {
+          "path": "mcq_exam_flutter/lib/proctoring/proctoring_controller.dart",
+          "line": 150,
+          "label": "ML Kit ImageLabeler"
+        }
+      ]
+    },
+    {
+      "id": "api_client",
+      "type": "frontend",
+      "label": "ApiClient",
+      "sublabel": "REST · 60 s timeout",
+      "tag": "Dart http",
+      "pos": [
+        620,
+        300
+      ],
+      "size": [
+        160,
+        60
+      ],
+      "sources": [
+        {
+          "path": "mcq_exam_flutter/lib/services/api_client.dart",
+          "line": 19,
+          "end_line": 25,
+          "label": "client + timeout"
+        },
+        {
+          "path": "mcq_exam_flutter/lib/services/api_client.dart",
+          "line": 48,
+          "label": "Bearer JWT header"
+        },
+        {
+          "path": "mcq_exam_flutter/lib/config/app_config.dart",
+          "line": 9,
+          "label": "fixed Render base URL"
+        }
+      ]
+    },
+    {
+      "id": "session",
+      "type": "database",
+      "label": "Session store",
+      "sublabel": "SharedPreferences",
+      "tag": "JWT",
+      "pos": [
+        620,
+        600
+      ],
+      "size": [
+        160,
+        60
+      ],
+      "sources": [
+        {
+          "path": "mcq_exam_flutter/lib/services/auth_service.dart",
+          "line": 21,
+          "label": "getToken"
+        },
+        {
+          "path": "mcq_exam_flutter/lib/services/auth_service.dart",
+          "line": 41,
+          "end_line": 53,
+          "label": "setSession / Remember me"
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "Express API",
+      "sublabel": "server.ts on Render",
+      "tag": "Node.js",
+      "pos": [
+        920,
+        300
+      ],
+      "size": [
+        160,
+        60
+      ],
+      "sources": [
+        {
+          "path": "backend/server.ts",
+          "line": 594,
+          "label": "POST /api/auth/login"
+        },
+        {
+          "path": "backend/server.ts",
+          "line": 687,
+          "label": "JWT authenticate"
+        },
+        {
+          "path": "backend/server.ts",
+          "line": 2784,
+          "label": "listen on :3000"
+        }
+      ]
+    },
+    {
+      "id": "socket",
+      "type": "messagebus",
+      "label": "Socket.io",
+      "sublabel": "realtime events",
+      "pos": [
+        920,
+        130
+      ],
+      "size": [
+        160,
+        60
+      ],
+      "sources": [
+        {
+          "path": "backend/server.ts",
+          "line": 371,
+          "label": "Socket.io server"
+        },
+        {
+          "path": "backend/server.ts",
+          "line": 2035,
+          "end_line": 2044,
+          "label": "emit examStatsUpdate"
+        }
+      ]
+    },
+    {
+      "id": "mongo",
+      "type": "database",
+      "label": "MongoDB Atlas",
+      "sublabel": "users · exams · attempts",
+      "tag": "Mongoose",
+      "pos": [
+        1210,
+        300
+      ],
+      "size": [
+        170,
+        60
+      ],
+      "sources": [
+        {
+          "path": "backend/src/db/mongoose.ts",
+          "line": 23,
+          "label": "mongoose.connect"
+        }
+      ]
+    },
+    {
+      "id": "cloudinary",
+      "type": "cloud",
+      "label": "Cloudinary",
+      "sublabel": "proctoring snapshots",
+      "pos": [
+        920,
+        480
+      ],
+      "size": [
+        160,
+        60
+      ],
+      "sources": [
+        {
+          "path": "backend/src/routes/proctoring.ts",
+          "line": 154,
+          "label": "upload snapshot"
+        },
+        {
+          "path": "backend/src/routes/proctoring.ts",
+          "line": 280,
+          "label": "upload violation evidence"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Android app (Flutter)",
+      "wraps": [
+        "admin_ui",
+        "student_ui",
+        "proctor",
+        "api_client",
+        "session"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Render web service",
+      "wraps": [
+        "socket",
+        "api"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "student-uses-app",
+      "from": "student",
+      "to": "student_ui",
+      "label": "login · take exam",
+      "variant": "emphasis"
+    },
+    {
+      "id": "student-api-calls",
+      "from": "student_ui",
+      "to": "api_client",
+      "label": "/api/student/*",
+      "variant": "emphasis"
+    },
+    {
+      "id": "rest-to-server",
+      "from": "api_client",
+      "to": "api",
+      "label": "HTTPS + JWT",
+      "variant": "emphasis"
+    },
+    {
+      "id": "server-to-db",
+      "from": "api",
+      "to": "mongo",
+      "label": "Mongoose",
+      "variant": "emphasis"
+    },
+    {
+      "id": "admin-uses-app",
+      "from": "admin",
+      "to": "admin_ui",
+      "label": "manage portal"
+    },
+    {
+      "id": "admin-api-calls",
+      "from": "admin_ui",
+      "to": "api_client",
+      "label": "/api/admin/*",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "exam-starts-proctoring",
+      "from": "student_ui",
+      "to": "proctor",
+      "label": "proctored exam",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "proctoring-api",
+      "from": "proctor",
+      "to": "api_client",
+      "label": "/api/proctoring/*",
+      "variant": "security",
+      "fromSide": "right",
+      "toSide": "bottom"
+    },
+    {
+      "id": "jwt-storage",
+      "from": "api_client",
+      "to": "session",
+      "label": "read JWT",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "server-emits",
+      "from": "api",
+      "to": "socket",
+      "label": "emit",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "live-tracking",
+      "from": "socket",
+      "to": "admin_ui",
+      "label": "examStatsUpdate",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "snapshot-upload",
+      "from": "api",
+      "to": "cloudinary",
+      "label": "upload images",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Android app",
+      "items": [
+        "Splash → Login (Student/Admin toggle, Remember me)",
+        "Student: Home, Waiting Room, Exam Room, Results, More",
+        "Admin: Overview charts, Exams, Results, Students, Admins, Roles, Departments, Live Tracking, Blocked, Maintenance"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Backend",
+      "items": [
+        "Express REST API with JWT auth and role permissions",
+        "MongoDB Atlas via Mongoose; app never holds DB credentials",
+        "Socket.io also pushes refresh_student_dashboard to the student home"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Exam integrity",
+      "items": [
+        "Camera snapshots, cover detection and phone detection during proctored exams",
+        "App-switch and back-button attempts logged as violations",
+        "Screenshots blocked with FLAG_SECURE"
+      ]
+    }
+  ]
+}

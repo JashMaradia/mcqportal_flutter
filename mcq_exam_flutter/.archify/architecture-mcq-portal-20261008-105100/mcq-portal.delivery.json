@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "aa9ed0ac-de48-4b8c-bfc4-a83a89d13ba7",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "D:\\mcqportal flutter\\.archify\\architecture-mcq-portal-20261008-105100\\candidate.json",
+  "output": "D:\\mcqportal flutter\\.archify\\architecture-mcq-portal-20261008-105100\\mcq-portal.html",
+  "specification": {
+    "sha256": "fec9c828dd0c86f249872c22790e19717f1ab20fed92ae76bd8d50bbb45bb393",
+    "bytes": 11061
+  },
+  "artifact": {
+    "sha256": "85ce56628bbd2b2a7ae8892dcaa3d667897b0d658ea69b5a0f08c50b97d45edb",
+    "bytes": 777585
+  }
+}
