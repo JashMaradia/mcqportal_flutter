@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "0dde092d-6837-4e15-b97c-17aea6ce98d6",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "D:\\mcqportal flutter\\mcq_exam_flutter\\.archify\\workflow-student-exam-flow-20261008-105921\\candidate.json",
+  "output": "D:\\mcqportal flutter\\mcq_exam_flutter\\.archify\\workflow-student-exam-flow-20261008-105921\\student-exam-flow.html",
+  "specification": {
+    "sha256": "50ebbd105e4990352be9d155c59fe1ebdbbeab43ef40c2aa4aedb8da8d5c22e0",
+    "bytes": 7153
+  },
+  "artifact": {
+    "sha256": "2694bd7edcc70e52751784d5cd0cb28325f1470caa1421e3ea1429b7c814f554",
+    "bytes": 769332
+  }
+}

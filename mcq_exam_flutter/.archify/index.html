@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LJ Exam Portal Diagrams</title>
+<style>
+  :root { --bg: #f8fafc; --fg: #0f172a; --muted: #64748b; --line: #e2e8f0; --accent: #4f46e5; --tab: #ffffff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0b1120; --fg: #e2e8f0; --muted: #94a3b8; --line: #1e293b; --accent: #818cf8; --tab: #111827; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0 auto 0 0; font-size: 16px; }
+  nav { display: flex; gap: 6px; }
+  button { padding: 7px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--tab); color: var(--muted); font: inherit; cursor: pointer; }
+  button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  iframe { flex: 1; width: 100%; border: 0; }
+  iframe[hidden] { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LJ Exam Portal</h1>
+  <nav role="tablist">
+    <button role="tab" aria-selected="true" data-target="arch">Architecture</button>
+    <button role="tab" aria-selected="false" data-target="flow">Student exam flow</button>
+  </nav>
+</header>
+<iframe id="arch" title="Architecture" src="architecture-mcq-portal-20261008-105100/mcq-portal.html"></iframe>
+<iframe id="flow" title="Student exam flow" src="workflow-student-exam-flow-20261008-105921/student-exam-flow.html" hidden></iframe>
+<script>
+  const tabs = document.querySelectorAll('[role=tab]');
+  function show(id) {
+    tabs.forEach(t => t.setAttribute('aria-selected', t.dataset.target === id));
+    document.querySelectorAll('iframe').forEach(f => f.hidden = f.id !== id);
+    history.replaceState(null, '', '#' + id);
+  }
+  tabs.forEach(t => t.addEventListener('click', () => show(t.dataset.target)));
+  if (location.hash === '#flow') show('flow');
+</script>
+</body>
+</html>

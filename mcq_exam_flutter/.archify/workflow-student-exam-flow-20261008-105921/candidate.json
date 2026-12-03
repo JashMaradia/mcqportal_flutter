@@ -1,0 +1,131 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "LJ Exam Portal — Student Exam Flow",
+    "locale": "en",
+    "output": ".archify/workflow-student-exam-flow-20261008-105921/student-exam-flow.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/JashMaradia/mcqportal_flutter.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "3f4fdfd711ebc9fdd551909b393513350ed2fb55"
+    }
+  },
+  "lanes": [
+    { "id": "app", "label": "Student app (Flutter)" },
+    { "id": "server", "label": "Express API (Render)" },
+    { "id": "integrity", "label": "Integrity checks", "variant": "exception" }
+  ],
+  "phases": [
+    { "id": "sign-in", "label": "Sign in", "fromCol": 0, "toCol": 1 },
+    { "id": "prepare", "label": "Prepare", "fromCol": 2, "toCol": 3 },
+    { "id": "attempt", "label": "Attempt + submit", "fromCol": 4, "toCol": 5, "variant": "emphasis" }
+  ],
+  "mainPath": ["login", "auth", "home", "waiting", "start", "answer", "submit", "results"],
+  "nodes": [
+    {
+      "id": "login", "lane": "app", "col": 0, "type": "frontend", "label": "Login", "sublabel": "enrollment + password", "width": 150,
+      "sources": [{ "path": "mcq_exam_flutter/lib/pages/login_page.dart", "line": 55, "label": "_handleLogin" }]
+    },
+    {
+      "id": "auth", "lane": "server", "col": 0, "type": "security", "label": "Verify login", "sublabel": "POST /api/auth/login", "tag": "JWT valid 1 day", "width": 150,
+      "sources": [
+        { "path": "backend/server.ts", "line": 594, "label": "login route" },
+        { "path": "backend/server.ts", "line": 678, "label": "jwt.sign expiresIn 1d" }
+      ]
+    },
+    {
+      "id": "home", "lane": "app", "col": 1, "type": "frontend", "label": "Home", "sublabel": "assigned exams", "width": 150,
+      "sources": [{ "path": "mcq_exam_flutter/lib/pages/student_dashboard_page.dart", "line": 71, "label": "_fetchExams (10 s poll)" }]
+    },
+    {
+      "id": "waiting", "lane": "app", "col": 2, "type": "frontend", "label": "Waiting room", "sublabel": "rules · countdown", "width": 150,
+      "sources": [
+        { "path": "mcq_exam_flutter/lib/pages/student_dashboard_page.dart", "line": 103, "label": "_handleEnterExam" },
+        { "path": "mcq_exam_flutter/lib/pages/exam_room_page.dart", "line": 339, "label": "_waitingRoom" }
+      ]
+    },
+    {
+      "id": "start", "lane": "server", "col": 3, "type": "backend", "label": "Start attempt", "sublabel": "POST /exams/:id/start", "tag": "exam must be active", "width": 160,
+      "sources": [
+        { "path": "backend/server.ts", "line": 2200, "label": "start route" },
+        { "path": "backend/server.ts", "line": 2221, "label": "status must be active" },
+        { "path": "mcq_exam_flutter/lib/pages/exam_room_page.dart", "line": 128, "label": "_initExam" }
+      ]
+    },
+    {
+      "id": "answer", "lane": "app", "col": 4, "type": "frontend", "label": "Answer questions", "sublabel": "autosave each tap", "tag": "screenshots blocked", "width": 160,
+      "sources": [
+        { "path": "mcq_exam_flutter/lib/pages/exam_room_page.dart", "line": 216, "label": "_saveAnswer" },
+        { "path": "backend/server.ts", "line": 2336, "label": "POST /responses" },
+        { "path": "mcq_exam_flutter/lib/pages/exam_room_page.dart", "line": 156, "label": "FLAG_SECURE on" }
+      ]
+    },
+    {
+      "id": "submit", "lane": "server", "col": 5, "type": "backend", "label": "Submit + score", "sublabel": "POST /attempts/:id/submit", "width": 170,
+      "sources": [
+        { "path": "backend/server.ts", "line": 2474, "label": "submit + scoring" },
+        { "path": "mcq_exam_flutter/lib/pages/exam_room_page.dart", "line": 244, "label": "_submitExam" },
+        { "path": "mcq_exam_flutter/lib/pages/exam_room_page.dart", "line": 210, "label": "auto-submit on time up" }
+      ]
+    },
+    {
+      "id": "results", "lane": "app", "col": 5, "type": "frontend", "label": "View results", "sublabel": "score + answer review", "width": 170,
+      "sources": [
+        { "path": "mcq_exam_flutter/lib/pages/student_dashboard_page.dart", "line": 108, "label": "_handleViewResults" },
+        { "path": "backend/server.ts", "line": 548, "label": "published results only" }
+      ]
+    },
+    {
+      "id": "camera", "lane": "integrity", "col": 2, "type": "security", "label": "Camera check", "sublabel": "proctored exams only", "width": 150,
+      "sources": [{ "path": "mcq_exam_flutter/lib/proctoring/proctoring_controller.dart", "line": 94, "label": "requestCamera" }]
+    },
+    {
+      "id": "violation", "lane": "integrity", "col": 4, "type": "security", "label": "Violation logged", "sublabel": "app switch · back press", "tag": "5th auto-submits", "width": 160,
+      "sources": [
+        { "path": "mcq_exam_flutter/lib/pages/exam_room_page.dart", "line": 87, "label": "app lifecycle watch" },
+        { "path": "mcq_exam_flutter/lib/pages/exam_room_page.dart", "line": 225, "label": "_logViolation" },
+        { "path": "backend/server.ts", "line": 2412, "label": "count >= 5" }
+      ]
+    }
+  ],
+  "edges": [
+    { "id": "send-credentials", "from": "login", "to": "auth", "label": "credentials", "variant": "emphasis", "role": "main" },
+    { "id": "token-to-home", "from": "auth", "to": "home", "label": "JWT", "variant": "emphasis", "role": "main" },
+    { "id": "open-exam", "from": "home", "to": "waiting", "label": "open exam", "variant": "emphasis", "role": "main" },
+    { "id": "request-start", "from": "waiting", "to": "start", "label": "admin started", "variant": "emphasis", "role": "main" },
+    { "id": "deliver-questions", "from": "start", "to": "answer", "label": "questions", "variant": "emphasis", "role": "main" },
+    { "id": "finish-attempt", "from": "answer", "to": "submit", "label": "submit / time up", "variant": "emphasis", "role": "main" },
+    { "id": "publish-gate", "from": "submit", "to": "results", "label": "once published", "variant": "dashed", "role": "main" },
+    { "id": "proctored-check", "from": "waiting", "to": "camera", "label": "if proctored", "variant": "security", "role": "branch" },
+    { "id": "rule-break", "from": "answer", "to": "violation", "label": "leave app / back", "variant": "security", "role": "error" },
+    { "id": "forced-submit", "from": "violation", "to": "submit", "label": "auto-submit", "variant": "security", "role": "error" }
+  ],
+  "cards": [
+    {
+      "dot": "emerald", "title": "Happy path",
+      "items": [
+        "Exam opens only after the admin starts it",
+        "Each answer is saved to the server as it is tapped",
+        "Timer reaching zero submits automatically"
+      ]
+    },
+    {
+      "dot": "rose", "title": "Integrity",
+      "items": [
+        "Proctored exams need the camera before starting",
+        "Covered camera pauses the timer; a phone in view ends the attempt",
+        "Screenshots and screen recording are blocked during the exam"
+      ]
+    },
+    {
+      "dot": "cyan", "title": "Results",
+      "items": [
+        "Scores are computed on the server at submit",
+        "Students see results only after the admin publishes them"
+      ]
+    }
+  ]
+}
