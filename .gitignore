@@ -24,3 +24,6 @@ backend/.token_student
 # Android Studio / local machine files
 **/local.properties
 mcq_exam_flutter/gradle/
+
+# Built APKs (distributed via GitHub Releases)
+*.apk
