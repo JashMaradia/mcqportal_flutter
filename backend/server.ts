@@ -473,16 +473,6 @@ function invalidateSystemConfigCache() {
   });
 
 
-  // --- Auth API ---
-  
-  app.get('/api/status', async (req, res) => {
-    const config = await getSystemConfig();
-    res.json({
-      maintenanceMode: config?.maintenanceMode || false,
-      message: config?.maintenanceMessage || 'System is under maintenance. Please check back shortly.'
-    });
-  });
-
   // Public Results API
   app.post('/api/public/results', async (req, res) => {
     try {
