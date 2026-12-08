@@ -29,19 +29,6 @@ export const connectDB = async () => {
     isConnected = db.connections[0].readyState === 1;
     console.log("MongoDB Atlas connected successfully.");
 
-    // Seed default admins if missing
-    const adminExists = await Admin.findOne({ email: 'admin@example.com' });
-    if (!adminExists) {
-      await Admin.create({ role: 'admin', name: 'System Admin', email: 'admin@example.com', password: 'admin' });
-      console.log('Seeded default admin in MongoDB');
-    }
-
-    const demoAdminExists = await Admin.findOne({ email: 'Admin@gmail.com' });
-    if (!demoAdminExists) {
-      await Admin.create({ role: 'admin', name: 'Demo Admin', email: 'Admin@gmail.com', password: 'admin12345' });
-      console.log('Seeded Demo Admin in MongoDB');
-    }
-
     // Seed SuperAdmin Role
     const { PERMISSIONS } = await import('../constants/permissions.js');
     const Role = mongoose.model('Role');

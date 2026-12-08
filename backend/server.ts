@@ -593,61 +593,14 @@ function invalidateSystemConfigCache() {
       }
     }
 
-    if (!user) {
-      user = db.users.find(u => 
+    // The built-in demo users only exist for local runs without a database.
+    // Never accept them while MongoDB is connected: their tokens would be
+    // treated as full admins against real data.
+    if (!user && mongoose.connection.readyState !== 1) {
+      user = db.users.find(u =>
         (u.role === 'admin' && u.email === identifier && u.password === password) ||
         (u.role === 'student' && u.enrollment_number === identifier && u.password === password)
       );
-    }
-
-    if (!user) {
-      // Auto-create for demo convenience since in-memory DB resets
-      if (/^\d{14}$/.test(identifier) && password === identifier.slice(-7)) {
-        if (mongoose.connection.readyState === 1) {
-          const newUser = new User({
-            role: 'student',
-            name: 'Demo Student',
-            enrollment_number: identifier,
-            password: password,
-            batch: new Date().getFullYear().toString()
-          });
-          await newUser.save();
-          user = newUser;
-        } else {
-          user = {
-            id: generateId(),
-            role: 'student',
-            name: 'Demo Student',
-            enrollment_number: identifier,
-            password: password,
-            batch: new Date().getFullYear().toString()
-          };
-          db.users.push(user);
-        }
-      } else if (identifier === 'admin@example.com' && password === 'admin123') {
-        // Create default super admin
-        if (mongoose.connection.readyState === 1) {
-          const newAdmin = new Admin({
-            role: 'admin',
-            name: 'Super Admin',
-            email: identifier,
-            password: password
-          });
-          await newAdmin.save();
-          user = newAdmin;
-        } else {
-          user = {
-            id: generateId(),
-            role: 'admin',
-            name: 'Super Admin',
-            email: identifier,
-            password: password
-          };
-          db.users.push(user);
-        }
-      } else if (identifier === 'STU001' || identifier === 'STU002' || identifier === 'AAA') { // fallback for demo students
-        user = db.users.find(u => u.role === 'student' && u.enrollment_number === identifier && u.password === password);
-      }
     }
 
     if (!user) {
@@ -744,11 +697,9 @@ function invalidateSystemConfigCache() {
                }
             }
          } else {
-            if (roleIdOrString === 'admin' || roleIdOrString === 'SuperAdmin') {
-               permissions = Object.values(PERMISSIONS);
-            } else {
-               permissions = [];
-            }
+            // No admin record behind this token (e.g. one issued to an
+            // in-memory demo user): grant nothing against the real database.
+            permissions = [];
          }
       } catch (e) {
          console.error('Error fetching permissions:', e);
@@ -1329,6 +1280,11 @@ function invalidateSystemConfigCache() {
       if (mongoose.connection.readyState === 1) {
         await Attempt.deleteMany({ _id: { $in: ids } });
         await Attempt.deleteMany({ id: { $in: ids } });
+        // Remove the deleted attempts' answers and question order too,
+        // matching the single-result delete below.
+        const attemptIds = ids.map((id: any) => String(id));
+        await AnswerResponse.deleteMany({ attempt_id: { $in: attemptIds } });
+        await AttemptRandomization.deleteMany({ attempt_id: { $in: attemptIds } });
       } else {
         db.attempts = db.attempts.filter(a => !(ids.includes(a.id) || ids.includes(a._id)));
       }
@@ -1344,8 +1300,9 @@ function invalidateSystemConfigCache() {
       if (mongoose.connection.readyState === 1) {
         if (req.params.id.length === 24) {
           try { 
-            await Attempt.findByIdAndDelete(req.params.id); 
+            await Attempt.findByIdAndDelete(req.params.id);
             await AnswerResponse.deleteMany({ attempt_id: req.params.id });
+            await AttemptRandomization.deleteMany({ attempt_id: req.params.id });
           } catch(e) {}
         } else {
           await Attempt.findOneAndDelete({ id: req.params.id });

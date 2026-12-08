@@ -68,11 +68,11 @@ PROCTORING_ENABLED=true
 
 ## 🔐 Default Credentials
 
-For initial login, you can use the default Admin account:
-* **Email:** `admin@example.com`
-* **Password:** `admin123`
+There are no built-in admin logins when MongoDB is connected: sign in with an
+admin account stored in the database, and create further admins from the
+Admins tab.
 
-*(Note: In a pure local-preview environment without MongoDB configured, the system uses an in-memory data store for testing.)*
+*(Note: In a pure local-preview environment without MongoDB configured, the system uses an in-memory data store with demo accounts defined in `server.ts`. Those demo accounts are rejected whenever MongoDB is connected.)*
 
 ## 📖 Usage Guide
 
